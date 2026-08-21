@@ -142,7 +142,7 @@ with tab_single:
 
     with c_right:
         st.markdown("### 3. Source Discovery, Identity Validation & Authority")
-        live_search_single = st.checkbox("🌐 Enable Live Web Search for this SKU", value=False, key="live_search_single_toggle")
+        live_search_single = st.checkbox("🌐 Enable Live Web Search & Direct Discovery for this SKU", value=True, key="live_search_single_toggle")
         enriched = enrich(raw_row, allow_live_search=live_search_single)
         if enriched.source_status == "VERIFIED" and enriched.mfr_url:
             st.success(f"🌐 **Official Source Verified** (Match Score: `{enriched.source_identity_score*100:.1f}%`):\n\n[{enriched.mfr_url}]({enriched.mfr_url})")
