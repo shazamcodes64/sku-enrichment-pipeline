@@ -443,6 +443,10 @@ def run(input_path: str, output_path: str, limit: Optional[int] = None) -> dict:
         print("── SOURCE RETRIEVAL ──")
         print(f"  Retrieval Attempted:          {metrics['retrieval_attempted']}")
         if ret_stats:
+            cov = ret_stats.get("coverage_metrics", {})
+            print(f"  Cache Attempts / Success:     {cov.get('cache_attempts', 0)} / {cov.get('cache_successes', 0)}")
+            print(f"  MFR Domain Attempts / Success:{cov.get('mfr_domain_attempts', 0)} / {cov.get('mfr_domain_successes', 0)}")
+            print(f"  Search Attempts / Success:    {cov.get('search_provider_attempts', 0)} / {cov.get('search_provider_successes', 0)}")
             print(f"  Network Offline (final):      {ret_stats.get('network_offline', '?')}")
             print(f"  Circuit Breaker Fails:        {ret_stats.get('consecutive_fails', '?')}/{ret_stats.get('circuit_breaker_threshold', '?')}")
             print(f"  Total Search API Calls:       {ret_stats.get('total_search_attempts', '?')}")

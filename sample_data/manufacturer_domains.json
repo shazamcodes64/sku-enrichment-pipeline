@@ -1,0 +1,165 @@
+{
+  "mappings": {
+    "phillips lighting": {
+      "canonical_name": "Philips Lighting",
+      "primary_domain": "usa.lighting.philips.com",
+      "url_templates": [
+        "https://www.usa.lighting.philips.com/consumer/p/{mpn}",
+        "https://www.lighting.philips.com/main/prof/search?q={mpn}",
+        "https://www.usa.lighting.philips.com/search?q={mpn}"
+      ]
+    },
+    "philips": {
+      "canonical_name": "Philips",
+      "primary_domain": "philips.com",
+      "url_templates": [
+        "https://www.usa.lighting.philips.com/consumer/p/{mpn}",
+        "https://www.usa.lighting.philips.com/search?q={mpn}"
+      ]
+    },
+    "philips lighting": {
+      "canonical_name": "Philips Lighting",
+      "primary_domain": "usa.lighting.philips.com",
+      "url_templates": [
+        "https://www.usa.lighting.philips.com/consumer/p/{mpn}",
+        "https://www.usa.lighting.philips.com/search?q={mpn}"
+      ]
+    },
+    "kichler lighting": {
+      "canonical_name": "Kichler Lighting",
+      "primary_domain": "kichler.com",
+      "url_templates": [
+        "https://www.kichler.com/products/{mpn}",
+        "https://www.kichler.com/search?q={mpn}"
+      ]
+    },
+    "kichler": {
+      "canonical_name": "Kichler",
+      "primary_domain": "kichler.com",
+      "url_templates": [
+        "https://www.kichler.com/products/{mpn}",
+        "https://www.kichler.com/search?q={mpn}"
+      ]
+    },
+    "satco prod inc": {
+      "canonical_name": "Satco Products Inc",
+      "primary_domain": "satco.com",
+      "url_templates": [
+        "https://www.satco.com/products/{mpn}",
+        "https://www.satco.com/search?q={mpn}"
+      ]
+    },
+    "satco": {
+      "canonical_name": "Satco",
+      "primary_domain": "satco.com",
+      "url_templates": [
+        "https://www.satco.com/products/{mpn}",
+        "https://www.satco.com/search?q={mpn}"
+      ]
+    },
+    "hunter fan co": {
+      "canonical_name": "Hunter Fan Company",
+      "primary_domain": "hunterfan.com",
+      "url_templates": [
+        "https://www.hunterfan.com/products/{mpn}",
+        "https://www.hunterfan.com/search?q={mpn}"
+      ]
+    },
+    "hunter": {
+      "canonical_name": "Hunter",
+      "primary_domain": "hunterfan.com",
+      "url_templates": [
+        "https://www.hunterfan.com/products/{mpn}",
+        "https://www.hunterfan.com/search?q={mpn}"
+      ]
+    },
+    "cooper lighting": {
+      "canonical_name": "Cooper Lighting Solutions",
+      "primary_domain": "cooperlighting.com",
+      "url_templates": [
+        "https://www.cooperlighting.com/global/brands/{mpn}",
+        "https://www.cooperlighting.com/search?q={mpn}"
+      ]
+    },
+    "feit electric": {
+      "canonical_name": "Feit Electric",
+      "primary_domain": "feit.com",
+      "url_templates": [
+        "https://www.feit.com/products/{mpn}",
+        "https://www.feit.com/search?q={mpn}"
+      ]
+    },
+    "feit": {
+      "canonical_name": "Feit Electric",
+      "primary_domain": "feit.com",
+      "url_templates": [
+        "https://www.feit.com/products/{mpn}",
+        "https://www.feit.com/search?q={mpn}"
+      ]
+    },
+    "milwaukee accessory": {
+      "canonical_name": "Milwaukee Tool",
+      "primary_domain": "milwaukeetool.com",
+      "url_templates": [
+        "https://www.milwaukeetool.com/Products/{mpn}",
+        "https://www.milwaukeetool.com/Search?q={mpn}"
+      ]
+    },
+    "milwaukee": {
+      "canonical_name": "Milwaukee Tool",
+      "primary_domain": "milwaukeetool.com",
+      "url_templates": [
+        "https://www.milwaukeetool.com/Products/{mpn}",
+        "https://www.milwaukeetool.com/Search?q={mpn}"
+      ]
+    },
+    "lithonia lighting": {
+      "canonical_name": "Lithonia Lighting (Acuity Brands)",
+      "primary_domain": "lithonia.acuitybrands.com",
+      "url_templates": [
+        "https://lithonia.acuitybrands.com/products/detail/{mpn}",
+        "https://lithonia.acuitybrands.com/search?q={mpn}"
+      ]
+    },
+    "freud inc": {
+      "canonical_name": "Freud / Diablo Tools",
+      "primary_domain": "diablotools.com",
+      "url_templates": [
+        "https://www.diablotools.com/products/{mpn}",
+        "https://www.diablotools.com/search?q={mpn}"
+      ]
+    },
+    "diablo": {
+      "canonical_name": "Diablo Tools",
+      "primary_domain": "diablotools.com",
+      "url_templates": [
+        "https://www.diablotools.com/products/{mpn}",
+        "https://www.diablotools.com/search?q={mpn}"
+      ]
+    },
+    "3m": {
+      "canonical_name": "3M",
+      "primary_domain": "3m.com",
+      "url_templates": [
+        "https://www.3m.com/3M/en_US/p/d/{mpn}",
+        "https://www.3m.com/3M/en_US/company-us/search/?Ntt={mpn}"
+      ]
+    },
+    "streamlight": {
+      "canonical_name": "Streamlight",
+      "primary_domain": "streamlight.com",
+      "url_templates": [
+        "https://www.streamlight.com/products/detail/{mpn}",
+        "https://www.streamlight.com/search?q={mpn}"
+      ]
+    },
+    "keystone": {
+      "canonical_name": "Keystone Technologies",
+      "primary_domain": "keystonetech.com",
+      "url_templates": [
+        "https://keystonetech.com/all-products/{mpn}",
+        "https://keystonetech.com/?s={mpn}"
+      ]
+    }
+  }
+}

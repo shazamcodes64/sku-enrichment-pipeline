@@ -1,18 +1,20 @@
 """
-Stage 3 — Source Discovery, Identity Validation & Authority Ranking
+Stage 3 — Source Discovery, Identity Validation, Domain Resolution & Authority Ranking
 
 Architecture:
-  1. Curated manifest cache (fast-path)
-  2. Resilient live web search with exponential backoff and retry
-  3. Multi-signal identity validation (MPN 0.60, Brand/Mfr 0.25, Title similarity 0.15)
-  4. Source authority ranking (Manufacturer site > PDF/datasheet > Distributor > Commercial)
-  5. Strict quarantine for ambiguous sources (0.60-0.84 -> POSSIBLE / Review Queue only)
+  1. Curated manifest cache (fast-path, <1ms)
+  2. Direct Manufacturer Domain Discovery (manufacturer_domains.json + URL generation + site search)
+  3. Pluggable Search Providers (DDG Lite, DDG HTML, Extensible Search API)
+  4. Multi-signal identity validation (MPN 0.60, Brand/Mfr 0.25, Title similarity 0.15)
+  5. Source authority ranking (Manufacturer site > PDF/datasheet > Distributor > Commercial)
+  6. Strict quarantine for ambiguous sources (0.60-0.84 -> POSSIBLE / Review Queue only)
 
 NEVER raises — returns structured source dictionary or None.
 """
 
 from __future__ import annotations
 
+import abc
 import json
 import logging
 import os
@@ -30,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 CURATED_DIR = os.path.join(os.path.dirname(__file__), "..", "sample_data", "curated_sources")
 MANIFEST_PATH = os.path.join(CURATED_DIR, "manifest.json")
+MANUF_DOMAINS_PATH = os.path.join(os.path.dirname(__file__), "..", "sample_data", "manufacturer_domains.json")
 
 BLOCKED_DOMAINS = frozenset({
     "amazon.",
@@ -62,25 +65,38 @@ try:
 except Exception as e:
     logger.warning("Could not load curated sources manifest from %s: %s", MANIFEST_PATH, e)
 
-# In-memory retrieval cache & circuit breaker
+# Load manufacturer domains once at module import
+_MANUFACTURER_DOMAINS: dict[str, dict] = {}
+try:
+    if os.path.exists(MANUF_DOMAINS_PATH):
+        with open(MANUF_DOMAINS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+            _MANUFACTURER_DOMAINS = data.get("mappings", {})
+except Exception as e:
+    logger.warning("Could not load manufacturer domains from %s: %s", MANUF_DOMAINS_PATH, e)
+
+# In-memory retrieval cache & metrics
 _RETRIEVAL_CACHE: dict[str, dict | None] = {}
 _CONSECUTIVE_NETWORK_FAILS = 0
 _NETWORK_OFFLINE = False
-_TOTAL_SEARCH_ATTEMPTS = 0        # counts every DDG call
-_SKUS_SINCE_LAST_PROBE = 0        # counts SKUs since circuit breaker tripped
-_CIRCUIT_BREAKER_THRESHOLD = 5    # trips after this many consecutive failures
-_CIRCUIT_BREAKER_PROBE_INTERVAL = 20  # attempt one probe every N SKUs after tripping
+_TOTAL_SEARCH_ATTEMPTS = 0
+_SKUS_SINCE_LAST_PROBE = 0
+_CIRCUIT_BREAKER_THRESHOLD = 5
+_CIRCUIT_BREAKER_PROBE_INTERVAL = 20
 
-# ---------------------------------------------------------------------------
-# Shared MPN normalization — single source of truth
-# ---------------------------------------------------------------------------
+# Granular Retrieval Coverage Metrics
+_RETRIEVAL_METRICS = {
+    "cache_attempts": 0,
+    "cache_successes": 0,
+    "mfr_domain_attempts": 0,
+    "mfr_domain_successes": 0,
+    "search_provider_attempts": 0,
+    "search_provider_successes": 0,
+}
+
 
 def normalize_mpn(raw: str) -> str:
-    """
-    Normalize an MPN for consistent cache keys, identity matching, and search.
-    Strips all non-alphanumeric characters and lowercases.
-    Used everywhere: cache lookup, cache storage, search queries, identity validation.
-    """
+    """Normalize an MPN for consistent cache keys, identity matching, and search."""
     if not raw:
         return ""
     return re.sub(r"[^a-zA-Z0-9]", "", raw).lower()
@@ -94,43 +110,57 @@ def normalize_token(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Fuzzy manufacturer matching helpers
+# Manufacturer Domain Resolution & URL Generation
 # ---------------------------------------------------------------------------
 
-_MANUFACTURER_ALIASES: dict[str, list[str]] = {
-    "phillips": ["philips"],
-    "philips": ["phillips"],
-    "satco": ["satco"],
-    "kichler": ["kichler"],
-    "hunter": ["hunter"],
-    "cooper": ["cooper"],
-    "feit": ["feit"],
-    "milwaukee": ["milwaukee"],
-    "freud": ["freud", "diablo"],
-    "diablo": ["diablo", "freud"],
-    "lithonia": ["lithonia"],
-}
-
-
-def _fuzzy_manufacturer_tokens(manufacturer_name: str | None) -> list[str]:
+def resolve_manufacturer_domain(manufacturer_name: str | None) -> dict | None:
     """
-    Returns a list of manufacturer name tokens including common aliases/misspellings.
-    Filters out generic corporate suffixes.
+    Resolves a raw manufacturer name to its canonical entry in manufacturer_domains.json.
+    Handles common aliases and spelling variants.
     """
     if not manufacturer_name:
+        return None
+    clean = manufacturer_name.strip().lower()
+    
+    # Direct match
+    if clean in _MANUFACTURER_DOMAINS:
+        return _MANUFACTURER_DOMAINS[clean]
+    
+    # Clean corporate noise
+    simplified = re.sub(r"\b(inc|llc|corp|co|company|prod|products|lighting|accessory|solutions)\b", "", clean).strip()
+    if simplified in _MANUFACTURER_DOMAINS:
+        return _MANUFACTURER_DOMAINS[simplified]
+    
+    # Prefix / Substring match
+    for k, v in _MANUFACTURER_DOMAINS.items():
+        if k in clean or clean in k:
+            return v
+            
+    return None
+
+
+def generate_manufacturer_candidate_urls(mfg_part_num: str, manufacturer_name: str | None) -> list[str]:
+    """Generates direct candidate manufacturer URLs using configured URL templates."""
+    mfr_info = resolve_manufacturer_domain(manufacturer_name)
+    if not mfr_info:
         return []
-    clean = manufacturer_name.lower()
-    stop_words = {"inc", "llc", "corp", "co", "company", "lighting", "prod", "products", "electric", "fan", "accessory"}
-    tokens = [t for t in re.split(r"[^a-zA-Z0-9]", clean) if len(t) > 2 and t not in stop_words]
+    
+    templates = mfr_info.get("url_templates", [])
+    urls = []
+    clean_mpn = mfg_part_num.strip()
+    encoded_mpn = urllib.parse.quote(clean_mpn)
+    
+    for tmpl in templates:
+        url = tmpl.format(mpn=encoded_mpn)
+        if url not in urls:
+            urls.append(url)
+            
+    return urls
 
-    all_tokens = list(tokens)
-    for t in tokens:
-        if t in _MANUFACTURER_ALIASES:
-            for alias in _MANUFACTURER_ALIASES[t]:
-                if alias not in all_tokens:
-                    all_tokens.append(alias)
-    return all_tokens
 
+# ---------------------------------------------------------------------------
+# Authority and Identity Scoring
+# ---------------------------------------------------------------------------
 
 def compute_source_authority_weight(url: str, manufacturer_name: str | None = None) -> tuple[int, float]:
     """
@@ -150,23 +180,17 @@ def compute_source_authority_weight(url: str, manufacturer_name: str | None = No
     if url_lower.endswith(".pdf") or "datasheet" in url_lower or "spec-sheet" in url_lower:
         return 2, 0.95
 
-    # Check manufacturer domain match — uses fuzzy tokens with aliases
-    manuf_tokens = _fuzzy_manufacturer_tokens(manufacturer_name)
-    if manuf_tokens:
-        for t in manuf_tokens:
-            if t in domain:
-                return 1, 1.00
+    # Check manufacturer domain resolution
+    mfr_info = resolve_manufacturer_domain(manufacturer_name)
+    if mfr_info and mfr_info.get("primary_domain") in domain:
+        return 1, 1.00
 
     # Common industrial supply / distributor domains
-    if any(d in domain for d in ["taytools", "rshughes", "mcmaster", "digikey", "mouser", "newark", "hisco", "rockler"]):
+    if any(d in domain for d in ["taytools", "rshughes", "mcmaster", "digikey", "mouser", "newark", "hisco", "rockler", "ferguson", "zoro"]):
         return 3, 0.80
 
     return 4, 0.60
 
-
-# ---------------------------------------------------------------------------
-# Multi-signal Identity Validation
-# ---------------------------------------------------------------------------
 
 def validate_source_identity(
     mfg_part_num: str,
@@ -187,8 +211,6 @@ def validate_source_identity(
       Score >= 0.85 -> VERIFIED (Eligible for automatic attribute extraction)
       Score 0.60 - 0.84 -> POSSIBLE (Review Queue only, not auto-exported)
       Score < 0.60 -> REJECTED (Discarded)
-
-    Returns (score, status, signal_breakdown).
     """
     if not source_text or not mfg_part_num:
         return 0.0, "REJECTED", {"mpn_score": 0, "brand_score": 0, "desc_score": 0, "mpn_location": "none"}
@@ -200,22 +222,19 @@ def validate_source_identity(
     score = 0.0
     signals: dict = {"mpn_score": 0.0, "brand_score": 0.0, "desc_score": 0.0, "mpn_location": "none"}
 
-    # 1. MPN Match (0.60) — check URL, page title, and body text
+    # 1. MPN Match (0.60) — check URL, page text
     mpn_found = False
 
-    # Check URL path for MPN
     if norm_mpn and source_url:
         norm_url = normalize_token(source_url)
         if norm_mpn in norm_url:
             mpn_found = True
             signals["mpn_location"] = "url"
 
-    # Check body text for normalized MPN
     if not mpn_found and norm_mpn and norm_mpn in norm_source_compact:
         mpn_found = True
         signals["mpn_location"] = "body_normalized"
 
-    # Check body text for raw MPN (exact case-insensitive)
     if not mpn_found and mfg_part_num.lower() in clean_source_text:
         mpn_found = True
         signals["mpn_location"] = "body_raw"
@@ -224,23 +243,30 @@ def validate_source_identity(
         score += 0.60
         signals["mpn_score"] = 0.60
     else:
-        # Partial: check if raw MPN fragments appear
         if len(mfg_part_num) >= 6 and mfg_part_num[:6].lower() in clean_source_text:
             score += 0.30
             signals["mpn_score"] = 0.30
             signals["mpn_location"] = "body_partial"
 
     # 2. Manufacturer / Brand Match (0.25)
-    manuf_tokens = _fuzzy_manufacturer_tokens(manufacturer_name)
-    if manuf_tokens:
-        matched_brand = False
+    mfr_info = resolve_manufacturer_domain(manufacturer_name)
+    matched_brand = False
+    if mfr_info:
+        dom = mfr_info.get("primary_domain", "")
+        c_name = mfr_info.get("canonical_name", "").lower()
+        if (dom and dom in source_url.lower()) or (c_name and c_name in clean_source_text):
+            matched_brand = True
+    
+    if not matched_brand and manufacturer_name:
+        manuf_tokens = [t for t in re.split(r"[^a-zA-Z0-9]", manufacturer_name.lower()) if len(t) > 2 and t not in ("inc", "llc", "corp", "co", "company", "lighting", "prod")]
         for t in manuf_tokens:
             if t in clean_source_text or (source_url and t in source_url.lower()):
                 matched_brand = True
                 break
-        if matched_brand:
-            score += 0.25
-            signals["brand_score"] = 0.25
+
+    if matched_brand:
+        score += 0.25
+        signals["brand_score"] = 0.25
 
     # 3. Title / Description Similarity (0.15)
     if part_desc:
@@ -262,30 +288,6 @@ def validate_source_identity(
         status = "REJECTED"
 
     return score, status, signals
-
-
-def _unwrap_ddg_url(raw_url: str) -> str | None:
-    """Unwraps DuckDuckGo redirect link to destination URL."""
-    if not raw_url:
-        return None
-    url = raw_url.strip()
-    if url.startswith("//"):
-        url = "https:" + url
-    elif url.startswith("/l/?"):
-        url = "https://duckduckgo.com" + url
-
-    try:
-        parsed = urlparse(url)
-        if "duckduckgo.com" in parsed.netloc and "uddg" in parsed.query:
-            qs = urllib.parse.parse_qs(parsed.query)
-            target = qs.get("uddg", [None])[0]
-            if target:
-                return unquote(target)
-        if url.startswith(("http://", "https://")):
-            return unquote(url)
-    except Exception:
-        pass
-    return None
 
 
 def is_allowed_source_url(url: str) -> bool:
@@ -337,83 +339,129 @@ def _fetch_page_text(url: str, timeout: int = 3) -> str | None:
         return None
 
 
-def _search_ddg_resilient(query: str, max_results: int = 3) -> list[str]:
-    """
-    Queries DuckDuckGo Lite with 3s timeout and 1 retry.
-    Circuit breaker trips after 5 consecutive failures and probes every 20 SKUs.
-    """
+# ---------------------------------------------------------------------------
+# Search Provider Abstraction
+# ---------------------------------------------------------------------------
+
+class SearchProvider(abc.ABC):
+    @abc.abstractmethod
+    def search(self, query: str, max_results: int = 3) -> list[str]:
+        pass
+
+
+class DuckDuckGoLiteProvider(SearchProvider):
+    def search(self, query: str, max_results: int = 3) -> list[str]:
+        urls = []
+        data = urllib.parse.urlencode({"q": query}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://lite.duckduckgo.com/lite/",
+            data=data,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+            found = re.findall(r'<a[^>]+class=[\'"]result-link[\'"][^>]+href=[\'"]([^\'"]+)[\'"]', html)
+            if not found:
+                found = re.findall(r'<a[^>]+href=[\'\"](https?://[^\'\"]+|//duckduckgo\.com/l/\?[^\'\"]+|/l/\?[^\'\"]+)[\'"]', html)
+            for raw in found:
+                target = _unwrap_ddg_url(raw)
+                if target and is_allowed_source_url(target) and target not in urls:
+                    urls.append(target)
+                if len(urls) >= max_results:
+                    break
+        return urls
+
+
+class DuckDuckGoHTMLProvider(SearchProvider):
+    def search(self, query: str, max_results: int = 3) -> list[str]:
+        urls = []
+        url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+            found = re.findall(r'<a[^>]+class=[\'"]result__url[\'"][^>]+href=[\'"]([^\'"]+)[\'"]', html)
+            for raw in found:
+                target = _unwrap_ddg_url(raw)
+                if target and is_allowed_source_url(target) and target not in urls:
+                    urls.append(target)
+                if len(urls) >= max_results:
+                    break
+        return urls
+
+
+_SEARCH_PROVIDERS: list[SearchProvider] = [
+    DuckDuckGoLiteProvider(),
+    DuckDuckGoHTMLProvider(),
+]
+
+
+def _unwrap_ddg_url(raw_url: str) -> str | None:
+    if not raw_url:
+        return None
+    url = raw_url.strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    elif url.startswith("/l/?"):
+        url = "https://duckduckgo.com" + url
+
+    try:
+        parsed = urlparse(url)
+        if "duckduckgo.com" in parsed.netloc and "uddg" in parsed.query:
+            qs = urllib.parse.parse_qs(parsed.query)
+            target = qs.get("uddg", [None])[0]
+            if target:
+                return unquote(target)
+        if url.startswith(("http://", "https://")):
+            return unquote(url)
+    except Exception:
+        pass
+    return None
+
+
+def _search_multi_provider_resilient(query: str, max_results: int = 3) -> tuple[list[str], str]:
+    """Tries primary and secondary search providers with circuit breaker protection."""
     global _CONSECUTIVE_NETWORK_FAILS, _NETWORK_OFFLINE, _TOTAL_SEARCH_ATTEMPTS, _SKUS_SINCE_LAST_PROBE
 
     if _NETWORK_OFFLINE:
         _SKUS_SINCE_LAST_PROBE += 1
-        # Periodic probe: try one request every N SKUs to see if network is back
         if _SKUS_SINCE_LAST_PROBE < _CIRCUIT_BREAKER_PROBE_INTERVAL:
-            return []
-        logger.info("Circuit breaker probe: attempting DDG search after %d SKUs", _SKUS_SINCE_LAST_PROBE)
+            return [], "circuit_breaker_active"
+        logger.info("Circuit breaker probe: attempting search after %d SKUs", _SKUS_SINCE_LAST_PROBE)
         _SKUS_SINCE_LAST_PROBE = 0
 
-    urls: list[str] = []
-    last_error = None
-    max_retries = 1
-
-    for attempt in range(1 + max_retries):
-        _TOTAL_SEARCH_ATTEMPTS += 1
+    _TOTAL_SEARCH_ATTEMPTS += 1
+    for provider in _SEARCH_PROVIDERS:
+        provider_name = provider.__class__.__name__
         try:
-            data = urllib.parse.urlencode({"q": query}).encode("utf-8")
-            req = urllib.request.Request(
-                "https://lite.duckduckgo.com/lite/",
-                data=data,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.9",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
-                found = re.findall(r'<a[^>]+class=[\'"]result-link[\'"][^>]+href=[\'"]([^\'"]+)[\'"]', html)
-                if not found:
-                    found = re.findall(r'<a[^>]+href=[\'\"](https?://[^\'\"]+|//duckduckgo\.com/l/\?[^\'\"]+|/l/\?[^\'\"]+)[\'"]', html)
-
-                for raw in found:
-                    target_url = _unwrap_ddg_url(raw)
-                    if target_url and is_allowed_source_url(target_url) and target_url not in urls:
-                        urls.append(target_url)
-                    if len(urls) >= max_results:
-                        break
-
-            # Success — reset circuit breaker
-            _CONSECUTIVE_NETWORK_FAILS = 0
-            if _NETWORK_OFFLINE:
+            urls = provider.search(query, max_results=max_results)
+            if urls:
+                _CONSECUTIVE_NETWORK_FAILS = 0
                 _NETWORK_OFFLINE = False
-                logger.info("Circuit breaker reset: network is back online")
-            return urls
-
+                return urls, provider_name
         except Exception as e:
-            last_error = e
-            if attempt < max_retries:
-                time.sleep(0.5 * (attempt + 1))  # backoff: 0.5s, 1.0s
-                continue
+            logger.debug("Provider %s failed for query '%s': %s", provider_name, query, e)
 
-    # All retries exhausted
     _CONSECUTIVE_NETWORK_FAILS += 1
     if _CONSECUTIVE_NETWORK_FAILS >= _CIRCUIT_BREAKER_THRESHOLD:
         _NETWORK_OFFLINE = True
         _SKUS_SINCE_LAST_PROBE = 0
-        logger.warning(
-            "Circuit breaker TRIPPED after %d consecutive failures. "
-            "Will probe every %d SKUs. Last error: %s",
-            _CONSECUTIVE_NETWORK_FAILS, _CIRCUIT_BREAKER_PROBE_INTERVAL, last_error
-        )
-    else:
-        logger.debug("Live search failed (attempt %d/%d) for query '%s': %s",
-                     _CONSECUTIVE_NETWORK_FAILS, _CIRCUIT_BREAKER_THRESHOLD, query, last_error)
-    return []
+        logger.warning("Circuit breaker TRIPPED after %d consecutive failures.", _CONSECUTIVE_NETWORK_FAILS)
+
+    return [], "failed_all_providers"
 
 
 # ---------------------------------------------------------------------------
-# Main retrieval function
+# Main Retrieval Pipeline Orchestration
 # ---------------------------------------------------------------------------
 
 def retrieve(
@@ -423,15 +471,14 @@ def retrieve(
     allow_live_search: bool = True,
 ) -> dict | None:
     """
-    Full retrieval pipeline:
-      1. Check in-memory cache.
-      2. Check curated manifest (fast-path, <1ms).
-      3. Live web search with 3s timeout + retry (if enabled and network available).
-      4. Identity validation + authority scoring.
-      5. Returns structured source dict or None.
-
-    The returned dict includes a 'trace' key with detailed per-stage diagnostics.
+    Hierarchical Retrieval Pipeline:
+      1. CACHE (Local Curated Manifest)
+      2. KNOWN MANUFACTURER DOMAIN DISCOVERY (URL templates / direct endpoints)
+      3. SEARCH PROVIDER 1 (DuckDuckGo Lite)
+      4. SEARCH PROVIDER 2 (DuckDuckGo HTML Fallback)
+      5. NO_SOURCE
     """
+    global _RETRIEVAL_METRICS
     clean_part = (mfg_part_num or "").strip()
     if not clean_part:
         return None
@@ -449,23 +496,23 @@ def retrieve(
         "mpn": clean_part,
         "manufacturer": manufacturer_name,
         "cache_status": "MISS",
-        "curated_checked": False,
-        "curated_hit": False,
+        "discovery_stage": "none",
+        "mfr_domain_checked": False,
+        "mfr_domain_hit": False,
         "search_attempted": False,
         "search_provider": "none",
-        "search_success": False,
         "candidate_count": 0,
         "candidates": [],
         "network_offline": _NETWORK_OFFLINE,
         "error": None,
     }
 
-    # Tier 1: Curated local manifest cache (Instant <1ms)
-    trace["curated_checked"] = True
-    # Check both raw key and normalized key
+    # -------------------------------------------------------------------------
+    # STAGE 1: Curated Local Manifest Cache (Instant <1ms)
+    # -------------------------------------------------------------------------
+    _RETRIEVAL_METRICS["cache_attempts"] += 1
     manifest_entry = _MANIFEST.get(clean_part) or _MANIFEST.get(norm_part)
     if manifest_entry:
-        trace["curated_hit"] = True
         source_file = manifest_entry.get("source_file")
         source_url = manifest_entry.get("source_url")
         if source_file and source_url and is_allowed_source_url(source_url):
@@ -478,127 +525,163 @@ def retrieve(
                     tier, auth_weight = compute_source_authority_weight(source_url, manufacturer_name)
                     final_score = round(id_score * auth_weight, 3)
 
-                    trace["candidates"].append({
-                        "url": source_url,
-                        "domain": urlparse(source_url).netloc,
-                        "identity_score": id_score,
-                        "identity_status": id_status,
-                        "identity_signals": id_signals,
-                        "authority_tier": tier,
-                        "authority_weight": auth_weight,
-                        "final_score": final_score,
-                        "accepted": id_status in ("VERIFIED", "POSSIBLE"),
-                        "source": "curated_cache",
-                    })
-                    trace["candidate_count"] = 1
+                    if id_status in ("VERIFIED", "POSSIBLE"):
+                        _RETRIEVAL_METRICS["cache_successes"] += 1
+                        trace["discovery_stage"] = "curated_cache"
+                        cand = {
+                            "url": source_url,
+                            "domain": urlparse(source_url).netloc,
+                            "identity_score": id_score,
+                            "identity_status": id_status,
+                            "identity_signals": id_signals,
+                            "authority_tier": tier,
+                            "authority_weight": auth_weight,
+                            "final_score": final_score,
+                            "accepted": True,
+                            "source": "curated_cache",
+                        }
+                        trace["candidates"].append(cand)
+                        trace["candidate_count"] = 1
 
-                    res = {
-                        "source_url": source_url,
-                        "source_text": text,
-                        "identity_score": id_score,
-                        "identity_status": id_status,
-                        "identity_signals": id_signals,
-                        "authority_tier": tier,
-                        "authority_weight": auth_weight,
-                        "final_score": final_score,
-                        "tier_name": "curated_cache",
-                        "trace": trace,
-                    }
-                    _RETRIEVAL_CACHE[cache_key] = res
-                    return res
-                except (OSError, IOError) as e:
-                    trace["error"] = f"curated read error: {e}"
-                    logger.warning("Could not read curated source file %s: %s", file_path, e)
+                        res = {
+                            "source_url": source_url,
+                            "source_text": text,
+                            "identity_score": id_score,
+                            "identity_status": id_status,
+                            "identity_signals": id_signals,
+                            "authority_tier": tier,
+                            "authority_weight": auth_weight,
+                            "final_score": final_score,
+                            "tier_name": "curated_cache",
+                            "trace": trace,
+                        }
+                        _RETRIEVAL_CACHE[cache_key] = res
+                        return res
+                except Exception as e:
+                    trace["error"] = f"cache read error: {e}"
 
-    # Tier 2: Resilient live search fallback (only if enabled)
+    # -------------------------------------------------------------------------
+    # STAGE 2: Direct Manufacturer Domain Discovery
+    # -------------------------------------------------------------------------
     if allow_live_search:
+        _RETRIEVAL_METRICS["mfr_domain_attempts"] += 1
+        trace["mfr_domain_checked"] = True
+        generated_urls = generate_manufacturer_candidate_urls(clean_part, manufacturer_name)
+        
+        mfr_candidates: list[dict] = []
+        for url in generated_urls:
+            text = _fetch_page_text(url, timeout=3)
+            if not text:
+                continue
+            
+            id_score, id_status, id_signals = validate_source_identity(clean_part, manufacturer_name, part_desc, text, url)
+            tier, auth_weight = compute_source_authority_weight(url, manufacturer_name)
+            final_score = round(id_score * auth_weight, 3)
+
+            cand = {
+                "source_url": url,
+                "source_text": text,
+                "identity_score": id_score,
+                "identity_status": id_status,
+                "identity_signals": id_signals,
+                "authority_tier": tier,
+                "authority_weight": auth_weight,
+                "final_score": final_score,
+                "tier_name": "direct_mfr_domain",
+            }
+            trace["candidates"].append({
+                "url": url,
+                "domain": urlparse(url).netloc,
+                "identity_score": id_score,
+                "identity_status": id_status,
+                "identity_signals": id_signals,
+                "authority_tier": tier,
+                "authority_weight": auth_weight,
+                "final_score": final_score,
+                "accepted": id_status in ("VERIFIED", "POSSIBLE"),
+                "source": "direct_mfr_domain",
+            })
+            if id_status in ("VERIFIED", "POSSIBLE"):
+                mfr_candidates.append(cand)
+
+        if mfr_candidates:
+            _RETRIEVAL_METRICS["mfr_domain_successes"] += 1
+            trace["mfr_domain_hit"] = True
+            trace["discovery_stage"] = "direct_mfr_domain"
+            mfr_candidates.sort(key=lambda c: c["final_score"], reverse=True)
+            top_source = mfr_candidates[0]
+            top_source["ref_urls"] = [c["source_url"] for c in mfr_candidates[1:]]
+            top_source["trace"] = trace
+            _RETRIEVAL_CACHE[cache_key] = top_source
+            return top_source
+
+    # -------------------------------------------------------------------------
+    # STAGE 3 & 4: General Search Providers (DDG Lite / DDG HTML)
+    # -------------------------------------------------------------------------
+    if allow_live_search:
+        _RETRIEVAL_METRICS["search_provider_attempts"] += 1
         trace["search_attempted"] = True
-        trace["search_provider"] = "duckduckgo_lite"
-        trace["network_offline"] = _NETWORK_OFFLINE
+        manuf = (manufacturer_name or "").strip()
+        query = f"{manuf} {clean_part} specifications".strip()
+        candidate_urls, provider_used = _search_multi_provider_resilient(query, max_results=3)
+        trace["search_provider"] = provider_used
 
-        try:
-            manuf = (manufacturer_name or "").strip()
-            query = f"{manuf} {clean_part} specifications".strip()
-            candidate_urls = _search_ddg_resilient(query, max_results=3)
+        search_candidates: list[dict] = []
+        for url in candidate_urls:
+            text = _fetch_page_text(url, timeout=3)
+            if not text:
+                continue
 
-            if candidate_urls:
-                trace["search_success"] = True
+            id_score, id_status, id_signals = validate_source_identity(clean_part, manufacturer_name, part_desc, text, url)
+            tier, auth_weight = compute_source_authority_weight(url, manufacturer_name)
+            final_score = round(id_score * auth_weight, 3)
 
-            all_candidates: list[dict] = []
-            for url in candidate_urls:
-                text = _fetch_page_text(url, timeout=3)
-                if not text:
-                    trace["candidates"].append({
-                        "url": url,
-                        "domain": urlparse(url).netloc,
-                        "identity_score": 0,
-                        "identity_status": "REJECTED",
-                        "authority_tier": 4,
-                        "accepted": False,
-                        "reject_reason": "page_fetch_failed",
-                        "source": "live_search",
-                    })
-                    continue
+            cand = {
+                "source_url": url,
+                "source_text": text,
+                "identity_score": id_score,
+                "identity_status": id_status,
+                "identity_signals": id_signals,
+                "authority_tier": tier,
+                "authority_weight": auth_weight,
+                "final_score": final_score,
+                "tier_name": "search_engine",
+            }
+            trace["candidates"].append({
+                "url": url,
+                "domain": urlparse(url).netloc,
+                "identity_score": id_score,
+                "identity_status": id_status,
+                "identity_signals": id_signals,
+                "authority_tier": tier,
+                "authority_weight": auth_weight,
+                "final_score": final_score,
+                "accepted": id_status in ("VERIFIED", "POSSIBLE"),
+                "source": "search_engine",
+            })
+            if id_status in ("VERIFIED", "POSSIBLE"):
+                search_candidates.append(cand)
 
-                id_score, id_status, id_signals = validate_source_identity(clean_part, manufacturer_name, part_desc, text, url)
-                tier, auth_weight = compute_source_authority_weight(url, manufacturer_name)
-                final_score = round(id_score * auth_weight, 3)
+        if search_candidates:
+            _RETRIEVAL_METRICS["search_provider_successes"] += 1
+            trace["discovery_stage"] = "search_engine"
+            search_candidates.sort(key=lambda c: c["final_score"], reverse=True)
+            top_source = search_candidates[0]
+            top_source["ref_urls"] = [c["source_url"] for c in search_candidates[1:]]
+            top_source["trace"] = trace
+            _RETRIEVAL_CACHE[cache_key] = top_source
+            return top_source
 
-                cand_trace = {
-                    "url": url,
-                    "domain": urlparse(url).netloc,
-                    "identity_score": id_score,
-                    "identity_status": id_status,
-                    "identity_signals": id_signals,
-                    "authority_tier": tier,
-                    "authority_weight": auth_weight,
-                    "final_score": final_score,
-                    "accepted": id_status in ("VERIFIED", "POSSIBLE"),
-                    "source": "live_search",
-                }
-                trace["candidates"].append(cand_trace)
-
-                cand = {
-                    "source_url": url,
-                    "source_text": text,
-                    "identity_score": id_score,
-                    "identity_status": id_status,
-                    "identity_signals": id_signals,
-                    "authority_tier": tier,
-                    "authority_weight": auth_weight,
-                    "final_score": final_score,
-                    "tier_name": "live_search",
-                }
-                all_candidates.append(cand)
-
-            trace["candidate_count"] = len(trace["candidates"])
-
-            if all_candidates:
-                all_candidates.sort(key=lambda c: c["final_score"], reverse=True)
-                top_source = all_candidates[0]
-
-                # Collect additional verified/possible sources as ref_urls
-                ref_urls = []
-                for c in all_candidates[1:]:
-                    if c["identity_status"] in ("VERIFIED", "POSSIBLE"):
-                        ref_urls.append(c["source_url"])
-
-                top_source["ref_urls"] = ref_urls
-                top_source["trace"] = trace
-                _RETRIEVAL_CACHE[cache_key] = top_source
-                return top_source
-
-        except Exception as e:
-            trace["error"] = str(e)
-            logger.debug("Live retrieval failed for %s (%s): %s", clean_part, manufacturer_name, e)
-
-    trace["cache_status"] = "MISS"
+    # -------------------------------------------------------------------------
+    # STAGE 5: NO_SOURCE
+    # -------------------------------------------------------------------------
+    trace["discovery_stage"] = "no_source"
     _RETRIEVAL_CACHE[cache_key] = None
     return None
 
 
 def get_retrieval_stats() -> dict:
-    """Returns current circuit breaker and retrieval statistics."""
+    """Returns current retrieval coverage and discovery metrics."""
     return {
         "network_offline": _NETWORK_OFFLINE,
         "consecutive_fails": _CONSECUTIVE_NETWORK_FAILS,
@@ -606,6 +689,7 @@ def get_retrieval_stats() -> dict:
         "circuit_breaker_threshold": _CIRCUIT_BREAKER_THRESHOLD,
         "cache_entries": len(_RETRIEVAL_CACHE),
         "curated_entries": len(_MANIFEST),
+        "coverage_metrics": dict(_RETRIEVAL_METRICS),
     }
 
 
@@ -613,13 +697,14 @@ if __name__ == "__main__":
     test_cases = [
         ("565374", "Phillips Lighting", "565374 75W Led A19 Med 27k 4pk"),
         ("586875", "Phillips Lighting", "586875 60W Led A19 Med 27k 4pk"),
+        ("45297BK", "Kichler Lighting", "45297BK Kichler Wall Lt"),
+        ("65-1222", "Satco Prod Inc", "65-1222 1' Led Lt Multi CCT"),
         ("DCB518ASTS06G", "Freud Inc", 'DCB518ASTS06G Diablo 1/2"x18" - Sanding Belt 6pc'),
         ("UNKNOWN_PART_XYZ", "None", "Nonexistent item 1234"),
     ]
     for part, manuf, desc in test_cases:
         res = retrieve(part, manuf, desc)
         if res:
-            print(f"[{res['identity_status']}] {part} -> {res['source_url']} (Score: {res['final_score']}, Tier {res['authority_tier']})")
+            print(f"[{res['identity_status']}] {part} -> {res['source_url']} (Score: {res['final_score']}, Tier {res['authority_tier']}, Stage: {res['trace']['discovery_stage']})")
         else:
             print(f"[NO_SOURCE] {part} -> None")
-
