@@ -1,0 +1,8 @@
+[tool.pyright]
+include = ["src", "tests", "scripts", "app.py", "demo.py"]
+extraPaths = ["src"]
+pythonVersion = "3.14"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

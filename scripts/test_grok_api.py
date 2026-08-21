@@ -19,7 +19,7 @@ load_dotenv(".env")
 
 openrouter_key = os.environ.get("OPENROUTER_API_KEY", "")
 xai_key = os.environ.get("XAI_API_KEY", "")
-llm_model = os.environ.get("LLM_MODEL", "google/gemma-4-26b-a4b-it:free")
+llm_model = os.environ.get("LLM_MODEL", "stealth/ox-alpha")
 
 if openrouter_key and openrouter_key != "your_openrouter_api_key_here":
     print(f"OpenRouter API key loaded: {openrouter_key[:12]}...{openrouter_key[-4:]}")

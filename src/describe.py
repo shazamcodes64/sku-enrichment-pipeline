@@ -25,6 +25,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from models import Attribute, EnrichedRow
 
 
+import re
+
 # ---------------------------------------------------------------------------
 # Helper: look up a FOUND attribute value by label
 # ---------------------------------------------------------------------------
@@ -45,43 +47,166 @@ def _found_uom(attributes: list[Attribute], label: str) -> str | None:
     return None
 
 
-def _with_uom(value: str | None, uom: str | None) -> str | None:
-    """Format value+uom with one space: '75 W', '2700 K'. Returns None if value is None."""
-    if value is None:
-        return None
+def _with_uom(value: str, uom: str | None = None) -> str:
+    """Format value+uom with one space: '75 W', '2700 K'."""
     if uom:
-        return f"{value} {uom}"
-    return value
+        return f"{value} {uom}".strip()
+    return value.strip()
+
+
+def _extract_product_noun(desc: str, mpn: str = "") -> str:
+    """
+    Dynamically identifies the standard product noun from the cleansed description.
+    Never hardcodes 'LED Bulb' for non-lighting items.
+    """
+    d = desc or ""
+
+    # Lighting & Fans
+    if re.search(r"\b(?:ceiling\s*fan|fan)\b", d, re.IGNORECASE) and not re.search(r"\b(?:hoodie|jacket|vest)\b", d, re.IGNORECASE):
+        return "Ceiling Fan"
+    if re.search(r"\b(?:strip|tape\s*l(?:igh)?t|under[\s-]?cabinet)\b", d, re.IGNORECASE):
+        return "LED Strip Light"
+    if re.search(r"\b(?:pendant\s*l(?:igh)?t|pendant)\b", d, re.IGNORECASE):
+        return "Pendant Light"
+    if re.search(r"\b(?:chandelier\s*l(?:igh)?t|chandelier)\b", d, re.IGNORECASE):
+        return "Chandelier"
+    if re.search(r"\b(?:bath\s*l(?:igh)?t|vanity\s*l(?:igh)?t)\b", d, re.IGNORECASE):
+        return "Bath Light"
+    if re.search(r"\b(?:wall\s*l(?:igh)?t|wall\s*sconce|sconce)\b", d, re.IGNORECASE):
+        return "Wall Light"
+    if re.search(r"\b(?:ceiling\s*l(?:igh)?t|flush\s*mount)\b", d, re.IGNORECASE):
+        return "Ceiling Light"
+    if re.search(r"\b(?:down\s*l(?:igh)?t|downlight|recessed\s*l(?:igh)?t)\b", d, re.IGNORECASE):
+        return "Downlight"
+    if re.search(r"\b(?:highbay|high\s*bay|shop\s*light|wrap\s*l(?:igh)?t)\b", d, re.IGNORECASE):
+        return "Highbay Light"
+    if re.search(r"\b(?:post\s*l(?:igh)?t|ext\s*wall\s*l(?:igh)?t)\b", d, re.IGNORECASE):
+        return "Outdoor Light"
+
+    # Bulbs by technology
+    is_abrasive_or_tool = bool(re.search(r"\b(?:blade|disc|belt|wheel|grinder|decking|rail|tape)\b", d, re.IGNORECASE))
+    if not is_abrasive_or_tool:
+        if re.search(r"\b(?:flor|fluorescent|cfl|circline)\b", d, re.IGNORECASE):
+            return "Fluorescent Bulb"
+        if re.search(r"(?<![A-Za-z0-9])(?:incan|incandescent)\b|\binc\b(?!\s*[\.\,\(])", d, re.IGNORECASE):
+            return "Incandescent Bulb"
+        if re.search(r"\b(?:halogen|xenon)\b", d, re.IGNORECASE):
+            return "Halogen Bulb"
+        if re.search(r"\b(?:sodium|hid|metal\s*halide|hps)\b", d, re.IGNORECASE):
+            return "Sodium Bulb"
+        if re.search(r"\bled\b", d, re.IGNORECASE):
+            return "LED Bulb"
+        if re.search(r"\b(?:lamp|bulb|a19|a15|a21|st19|mr16|r20|par20|par30|par38|br30|br40|g25|t8|t12|t9|t5)\b", d, re.IGNORECASE):
+            return "Light Bulb"
+
+    # Abrasives & Tools
+    if re.search(r"\b(?:sanding\s*belt|sanding\s*sponge)\b", d, re.IGNORECASE):
+        return "Sanding Belt"
+    if re.search(r"\b(?:cut[\s-]?off\s*disc|cut[\s-]?off\s*wheel|cut\s*off)\b", d, re.IGNORECASE):
+        return "Cut-Off Disc"
+    if re.search(r"\b(?:grinding\s*wheel|grind\s*disc)\b", d, re.IGNORECASE):
+        return "Grinding Wheel"
+    if re.search(r"\b(?:stikit|cubitron|hiolit|abranet|sanding\s*disc|film\s*disc)\b", d, re.IGNORECASE):
+        return "Sanding Disc"
+    if re.search(r"\b(?:saw\s*blade|planer\s*blade|carbide\s*blade|blade)\b", d, re.IGNORECASE):
+        return "Saw Blade"
+    if re.search(r"\b(?:angle\s*grinder|grinder)\b", d, re.IGNORECASE):
+        return "Angle Grinder"
+    if re.search(r"\b(?:rotary\s*tool|dremel)\b", d, re.IGNORECASE):
+        return "Rotary Tool"
+    if re.search(r"\b(?:heated\s*hoodie|heated\s*jacket|heated\s*gear)\b", d, re.IGNORECASE):
+        return "Heated Gear"
+
+    # Appliances
+    if re.search(r"\b(?:dishwasher)\b", d, re.IGNORECASE):
+        return "Dishwasher"
+    if re.search(r"\b(?:fridge|refrigerator)\b", d, re.IGNORECASE):
+        return "Refrigerator"
+    if re.search(r"\b(?:wall\s*oven|cooktop|range|oven)\b", d, re.IGNORECASE):
+        return "Wall Oven"
+    if re.search(r"\b(?:dryer)\b", d, re.IGNORECASE):
+        return "Dryer"
+    if re.search(r"\b(?:washer|laundry\s*center)\b", d, re.IGNORECASE):
+        return "Washer"
+    if re.search(r"\b(?:coffee\s*maker)\b", d, re.IGNORECASE):
+        return "Coffee Maker"
+    if re.search(r"\b(?:microwave)\b", d, re.IGNORECASE):
+        return "Microwave"
+
+    # Building Materials & Electrical
+    if re.search(r"\b(?:decking|azek|trex)\b", d, re.IGNORECASE):
+        return "Decking"
+    if re.search(r"\b(?:rail\s*kit|t-rail|baluster|finyline)\b", d, re.IGNORECASE):
+        return "Railing Kit"
+    if re.search(r"\b(?:cat5e|cat6|wire|cable)\b", d, re.IGNORECASE):
+        return "Wire & Cable"
+
+    # Fallback: clean snippet from desc without leading MPN
+    cleaned = d
+    if mpn and cleaned.lower().startswith(mpn.lower()):
+        cleaned = cleaned[len(mpn):].lstrip(' -:_/,"')
+    return cleaned.strip() or "Product"
+
+
+DIM_RE = re.compile(
+    r'(?<![A-Za-z0-9])(\d+(?:[/-]\d+)?\"?\s*x\s*\d+(?:[/-]\d+)?\"?(?:\s*x\s*\d+(?:[/-]\d+)?\"?)?|\d+(?:-\d+/\d+|\.\d+|/\d+)?\"|\d+\'(?:x\d+\')?)',
+    re.IGNORECASE,
+)
+GRIT_RE = re.compile(r"\b(P\d{2,4})\b", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
 # INVOICE_DESC — ALL CAPS, ≤40 chars
-# Format: "LED BULB <W>W <Base> <Qty>PK"
 # ---------------------------------------------------------------------------
 
 def build_invoice_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str:
     """
     ALL CAPS, at most 40 characters.
-    Incorporates: Wattage, Base Type, Pack Quantity — only if FOUND.
+    Incorporates: Product Noun, Wattage/Dimensions, Base/Grit, Pack Quantity.
     Truncates to the last full word within 40 chars.
     """
     attrs = enriched.attributes
+    desc = enriched.part_desc
+    noun = _extract_product_noun(desc, enriched.mfg_part_num)
 
     wattage  = _found(attrs, "Wattage")
     base     = _found(attrs, "Base Type")
     pack     = _found(attrs, "Pack Quantity")
     watt_uom = _found_uom(attrs, "Wattage")
 
-    parts = ["LED BULB"]
-    if wattage:
-        # e.g. "75W" (no space in invoice — compact form matches ground truth)
-        parts.append(f"{wattage}{watt_uom or 'W'}")
-    if base:
-        parts.append(base)
-    if pack:
-        parts.append(f"{pack}PK")
+    bulb_nouns = {"LED Bulb", "Fluorescent Bulb", "Incandescent Bulb", "Halogen Bulb", "Sodium Bulb", "Light Bulb"}
+    if noun in bulb_nouns:
+        parts = [noun.upper()]
+        if wattage:
+            parts.append(f"{wattage}{watt_uom or 'W'}")
+        if base:
+            parts.append(base)
+        if pack:
+            parts.append(f"{pack}PK")
+        result = " ".join(parts).upper()
+        if len(result) > 40:
+            short_noun = noun.replace("Incandescent", "INC").replace("Fluorescent", "FLOR").upper()
+            parts[0] = short_noun
+            result = " ".join(parts).upper()
+    else:
+        # Non-bulb product: use clean title summary
+        brand = (manufacturer_name or "").strip()
+        parts = []
+        if brand:
+            parts.append(brand.split()[0])  # Short brand token e.g. 'FREUD', 'MILW', '3M'
+        parts.append(noun)
 
-    result = " ".join(parts).upper()
+        # Append key specs if found in description
+        dim_match = DIM_RE.search(desc)
+        if dim_match:
+            parts.append(dim_match.group(1).replace('"', 'IN'))
+        grit_match = GRIT_RE.search(desc)
+        if grit_match:
+            parts.append(grit_match.group(1))
+        if pack:
+            parts.append(f"{pack}PK")
+
+        result = " ".join(parts).upper()
 
     # Truncate to last full word within 40 chars
     if len(result) > 40:
@@ -94,16 +219,17 @@ def build_invoice_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> 
 
 # ---------------------------------------------------------------------------
 # MOBILE_DESC — brand-led, sentence case, ~60-80 chars
-# Format: "<Brand>, LED Bulb, <W> W, <CCT> K, <Base>, <Qty>-Pack"
 # ---------------------------------------------------------------------------
 
 def build_mobile_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str:
     """
     Brand-led, sentence case.
-    Starts with manufacturer_name, followed by LED Bulb, then FOUND attributes.
+    Starts with manufacturer_name, followed by product noun, then FOUND attributes.
     """
     attrs  = enriched.attributes
     brand  = (manufacturer_name or "").strip() or "Unknown Brand"
+    desc   = enriched.part_desc
+    noun   = _extract_product_noun(desc, enriched.mfg_part_num)
 
     wattage = _found(attrs, "Wattage")
     cct     = _found(attrs, "Color Temperature")
@@ -112,14 +238,28 @@ def build_mobile_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> s
     w_uom   = _found_uom(attrs, "Wattage")
     c_uom   = _found_uom(attrs, "Color Temperature")
 
-    parts = [brand, "LED Bulb"]
-    if wattage:
+    parts = [brand, noun]
+    if wattage is not None:
         parts.append(_with_uom(wattage, w_uom or "W"))
-    if cct:
+    if cct is not None:
         parts.append(_with_uom(cct, c_uom or "K"))
-    if base:
+    if base is not None:
         parts.append(base)
-    if pack:
+
+    # Check non-lighting specs from desc
+    if noun != "LED Bulb":
+        dim_match = DIM_RE.search(desc)
+        if dim_match:
+            d_val = dim_match.group(1)
+            if d_val and d_val not in parts:
+                parts.append(d_val)
+        grit_match = GRIT_RE.search(desc)
+        if grit_match:
+            g_val = grit_match.group(1)
+            if g_val and g_val.upper() not in parts:
+                parts.append(g_val.upper())
+
+    if pack is not None:
         parts.append(f"{pack}-Pack")
 
     return ", ".join(parts)
@@ -127,7 +267,6 @@ def build_mobile_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> s
 
 # ---------------------------------------------------------------------------
 # SHORT_DESC — title/product-name style
-# Format: "<Brand> <MPN> LED Bulb, <W> W, <Base> Base, <CCT> K, <Lumens> lm, <Qty>-Pack"
 # ---------------------------------------------------------------------------
 
 def build_short_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str:
@@ -137,6 +276,8 @@ def build_short_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> st
     attrs  = enriched.attributes
     brand  = (manufacturer_name or "").strip() or "Unknown Brand"
     mpn    = enriched.mfg_part_num
+    desc   = enriched.part_desc
+    noun   = _extract_product_noun(desc, mpn)
 
     wattage = _found(attrs, "Wattage")
     base    = _found(attrs, "Base Type")
@@ -147,8 +288,8 @@ def build_short_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> st
     c_uom   = _found_uom(attrs, "Color Temperature")
     lm_uom  = _found_uom(attrs, "Lumens")
 
-    # Headline: "Philips 565374 LED Bulb"
-    headline = f"{brand} {mpn} LED Bulb"
+    # Headline: e.g. "Philips 565374 LED Bulb" or "Freud Inc DCB518ASTS06G Sanding Belt"
+    headline = f"{brand} {mpn} {noun}"
     specs = []
 
     if wattage:
@@ -159,6 +300,15 @@ def build_short_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> st
         specs.append(_with_uom(cct, c_uom or "K"))
     if lumens:
         specs.append(_with_uom(lumens, lm_uom or "lm"))
+
+    if noun != "LED Bulb":
+        dim_match = DIM_RE.search(desc)
+        if dim_match:
+            specs.append(dim_match.group(1))
+        grit_match = GRIT_RE.search(desc)
+        if grit_match:
+            specs.append(grit_match.group(1).upper())
+
     if pack:
         specs.append(f"{pack}-Pack")
 
@@ -168,9 +318,7 @@ def build_short_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> st
 
 
 # ---------------------------------------------------------------------------
-# LONG_DESC1 — full comma-separated spec list
-# Fixed attribute order (BLANK attrs skipped):
-#   Wattage → Color Temp → Lumens → Rated Life → Base Type → Pack Qty → Dimmable
+# LONG_DESC1 — full spec list
 # ---------------------------------------------------------------------------
 
 def build_long_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str:
@@ -180,6 +328,8 @@ def build_long_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str
     """
     attrs  = enriched.attributes
     brand  = (manufacturer_name or "").strip() or "Unknown Brand"
+    desc   = enriched.part_desc
+    noun   = _extract_product_noun(desc, enriched.mfg_part_num)
 
     # Build ordered spec list
     spec_order = [
@@ -192,7 +342,7 @@ def build_long_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str
         ("Dimmable",          None),
     ]
 
-    bits = [f"{brand} LED Bulb"]
+    bits = [f"{brand} {noun}"]
 
     for label, uom in spec_order:
         val = _found(attrs, label)
@@ -207,15 +357,27 @@ def build_long_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> str
         else:
             bits.append(_with_uom(val, uom))
 
-    # If nothing was found beyond the brand prefix, return empty string
+    if noun != "LED Bulb":
+        dim_match = DIM_RE.search(desc)
+        if dim_match:
+            d_val = dim_match.group(1)
+            if d_val and d_val not in bits:
+                bits.append(d_val)
+        grit_match = GRIT_RE.search(desc)
+        if grit_match:
+            g_val = grit_match.group(1)
+            if g_val and g_val.upper() not in bits:
+                bits.append(g_val.upper())
+
+    # If nothing was found beyond the brand prefix, return brand + noun
     if len(bits) == 1:
-        return ""
+        return f"{brand} {noun}"
 
     return ", ".join(bits)
 
 
 # ---------------------------------------------------------------------------
-# build_all — single call returns all four descriptions
+# build_all — single call returns all five descriptions
 # ---------------------------------------------------------------------------
 
 def build_all(enriched: EnrichedRow, manufacturer_name: str | None) -> dict[str, str]:
@@ -223,12 +385,11 @@ def build_all(enriched: EnrichedRow, manufacturer_name: str | None) -> dict[str,
     Returns a dict with exactly five keys:
         INVOICE_DESC, MOBILE_DESC, SHORT_DESC, LONG_DESC1, RETAIL_DESC
     All values are str (never None).
-
-    RETAIL_DESC is a concise retail-facing description — shorter than LONG_DESC1,
-    suitable for a product listing page. Uses key FOUND attributes only.
     """
     attrs  = enriched.attributes
     brand  = (manufacturer_name or "").strip() or "Unknown Brand"
+    desc   = enriched.part_desc
+    noun   = _extract_product_noun(desc, enriched.mfg_part_num)
 
     wattage = _found(attrs, "Wattage")
     cct     = _found(attrs, "Color Temperature")
@@ -239,19 +400,33 @@ def build_all(enriched: EnrichedRow, manufacturer_name: str | None) -> dict[str,
     c_uom   = _found_uom(attrs, "Color Temperature")
     lm_uom  = _found_uom(attrs, "Lumens")
 
-    # RETAIL_DESC: concise retail format — brand, item type, key specs
-    retail_parts = [f"{brand} LED Bulb"]
-    if wattage:
+    retail_parts = [f"{brand} {noun}"]
+    if wattage is not None:
         retail_parts.append(_with_uom(wattage, w_uom or "W"))
-    if cct:
+    if cct is not None:
         retail_parts.append(_with_uom(cct, c_uom or "K"))
-    if base:
+    if base is not None:
         retail_parts.append(f"{base} Base")
-    if lumens:
+    if lumens is not None:
         retail_parts.append(_with_uom(lumens, lm_uom or "lm"))
-    if pack:
+
+    # Include non-lighting dimensions/grit if present
+    if noun != "LED Bulb":
+        dim_match = DIM_RE.search(desc)
+        if dim_match:
+            d_val = dim_match.group(1)
+            if d_val and d_val not in retail_parts:
+                retail_parts.append(d_val)
+        grit_match = GRIT_RE.search(desc)
+        if grit_match:
+            g_val = grit_match.group(1)
+            if g_val and g_val.upper() not in retail_parts:
+                retail_parts.append(g_val.upper())
+
+    if pack is not None:
         retail_parts.append(f"{pack}-Pack")
-    retail_desc = ", ".join(retail_parts) if len(retail_parts) > 1 else ""
+
+    retail_desc = ", ".join(retail_parts) if len(retail_parts) > 1 else f"{brand} {noun}"
 
     return {
         "INVOICE_DESC": build_invoice_desc(enriched, manufacturer_name),

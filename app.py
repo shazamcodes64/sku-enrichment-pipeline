@@ -44,6 +44,25 @@ def get_dataset():
 
 all_rows = get_dataset()
 
+
+@st.cache_data
+def get_all_classifications(_rows):
+    return [classify(r) for r in _rows]
+
+
+@st.cache_data
+def get_all_duplicates(_rows):
+    return find_duplicates(_rows)
+
+
+@st.cache_data
+def get_all_enriched(_rows):
+    return [enrich(r) for r in _rows]
+
+
+all_classifications = get_all_classifications(all_rows)
+dup_matches = get_all_duplicates(all_rows)
+
 # Sidebar branding & controls
 st.sidebar.title("⚡ SKU Studio")
 st.sidebar.caption("Enterprise AI Catalog Platform")
@@ -52,6 +71,7 @@ st.sidebar.markdown("---")
 st.sidebar.markdown("### 🎯 System Status")
 st.sidebar.success("● Pipeline Engine: **Active**")
 st.sidebar.info(f"● Catalog Size: **{len(all_rows)} SKUs**")
+st.sidebar.info(f"● Model: **{os.environ.get('LLM_MODEL', 'stealth/ox-alpha')}**")
 st.sidebar.info("● Sourcing: **Manufacturer-First + DDG Live**")
 st.sidebar.info("● Hallucination Guard: **Zero-Guessing**")
 
@@ -70,8 +90,7 @@ st.caption(
 
 # Top KPI Summary Cards
 kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
-classified_count = sum(1 for r in all_rows if classify(r).found)
-dup_matches = find_duplicates(all_rows)
+classified_count = sum(1 for c in all_classifications if c.found)
 
 kpi1.metric("Catalog SKUs", f"{len(all_rows):,}")
 kpi2.metric("Taxonomy Coverage", f"{100*classified_count/len(all_rows):.1f}%", f"{classified_count} classified")
@@ -95,13 +114,13 @@ tab_single, tab_batch, tab_analytics, tab_hitl, tab_dedup = st.tabs([
 # ---------------------------------------------------------
 with tab_single:
     st.subheader("🔍 Single SKU Inspector & Audit Trail")
-    
+
     part_options = {f"{r.mfg_part_num} — {r.part_desc}": r for r in all_rows}
     selected_label = st.selectbox("Select SKU to inspect", list(part_options.keys()), key="sku_selector")
     raw_row = part_options[selected_label]
-    
+
     c_left, c_right = st.columns(2)
-    
+
     with c_left:
         st.markdown("### 1. Ingestion & Cleansing")
         st.json({
@@ -112,7 +131,7 @@ with tab_single:
             "DIB_Brand": raw_row.dib_brand or "(cleansed placeholder)",
             "Part_Manuf": f"{raw_row.manufacturer_name} ({raw_row.manufacturer_code})" if raw_row.manufacturer_code else raw_row.manufacturer_name,
         })
-        
+
         st.markdown("### 2. Taxonomy & Hierarchy")
         c = classify(raw_row)
         if c.found:
@@ -122,35 +141,39 @@ with tab_single:
             st.warning("⚠️ Classpath: UNKNOWN (pending human review queue)")
 
     with c_right:
-        st.markdown("### 3. Source Discovery & Evidence")
+        st.markdown("### 3. Source Discovery, Identity Validation & Authority")
         enriched = enrich(raw_row)
-        if enriched.mfr_url:
-            st.success(f"🌐 **Official Source Verified**:\n\n[{enriched.mfr_url}]({enriched.mfr_url})")
+        if enriched.source_status == "VERIFIED" and enriched.mfr_url:
+            st.success(f"🌐 **Official Source Verified** (Match Score: `{enriched.source_identity_score*100:.1f}%`):\n\n[{enriched.mfr_url}]({enriched.mfr_url})")
+        elif enriched.source_status == "POSSIBLE":
+            st.warning(f"⚠️ **Source Quarantined** (Match Score: `{enriched.source_identity_score*100:.1f}%` — routed to HITL review queue)")
         else:
-            st.info("ℹ️ Sourced directly from cleansed title — no external manufacturer page required.")
+            st.info("ℹ️ Sourced deterministically from cleansed title (zero external guesswork).")
 
-        st.markdown("### 4. Extracted Attributes & Evidence Citations")
+        st.markdown("### 4. Attribute Provenance & Evidence Citations")
         rows_display = []
         for a in enriched.attributes:
+            conf_str = f"{a.confidence*100:.0f}%" if isinstance(a.confidence, (int, float)) else str(a.confidence)
             rows_display.append({
                 "Attribute": a.label,
                 "Value": f"{a.value} {a.uom or ''}".strip() if a.value else "—",
-                "State": a.state,
-                "Confidence": a.confidence,
-                "Novel LOV": "⚠️ Yes" if a.is_novel_value else "No",
-                "Evidence Note / Source": a.evidence_note,
+                "Status": a.status,
+                "Exportable": "✅ Yes" if getattr(a, "is_exportable", False) else "❌ No",
+                "Confidence": conf_str,
+                "Method": a.extraction_method,
+                "Evidence Quote": a.evidence_text or a.evidence_note or "—",
             })
-        
+
         df_attr_disp = pd.DataFrame(rows_display)
-        
+
         def highlight_attr(row):
-            if row["State"] == "BLANK":
-                return ["background-color: #fff9db"] * len(row)
-            if row["Confidence"] == "High":
+            if row["Status"] == "VERIFIED":
                 return ["background-color: #e6fcf5"] * len(row)
+            if row["Status"] == "REVIEW_REQUIRED":
+                return ["background-color: #fff9db"] * len(row)
             return [""] * len(row)
-            
-        st.dataframe(df_attr_disp.style.apply(highlight_attr, axis=1), use_container_width=True, hide_index=True)
+
+        st.dataframe(df_attr_disp.style.apply(highlight_attr, axis=1), width="stretch", hide_index=True)
 
     st.markdown("---")
     st.markdown("### 5. Multi-Channel Generated Descriptions")
@@ -179,34 +202,42 @@ with tab_single:
 with tab_batch:
     st.subheader("📁 Upload Your Own CSV Catalog & Export")
     st.caption("Upload a 6-column product CSV to enrich in real time and download the 252-column delivery file.")
-    
+
     uploaded_file = st.file_uploader("Upload a 6-column product CSV", type=["csv"])
-    
+
     if uploaded_file is not None:
         try:
             raw_uploaded_df = pd.read_csv(uploaded_file)
             st.write(f"Uploaded `{uploaded_file.name}` ({len(raw_uploaded_df)} rows):")
-            st.dataframe(raw_uploaded_df.head(), use_container_width=True)
-            
-            if st.button("🚀 Run Full Enrichment Pipeline on Uploaded File"):
-                with st.spinner("Executing Stages 1-6 across all uploaded SKUs..."):
+            st.dataframe(raw_uploaded_df.head(), width="stretch")
+
+            col_b1, col_b2 = st.columns(2)
+            with col_b1:
+                batch_limit = st.slider("Process SKU Batch Size", min_value=10, max_value=len(raw_uploaded_df), value=min(100, len(raw_uploaded_df)), step=10)
+            with col_b2:
+                fast_mode = st.checkbox("Fast Deterministic Mode (Recommended for large catalogs)", value=True)
+
+            if st.button(f"🚀 Run Full Enrichment Pipeline on {batch_limit} SKUs"):
+                with st.spinner(f"Executing Stages 1-6 across {batch_limit} uploaded SKUs..."):
                     temp_input = os.path.join(os.path.dirname(__file__), "temp_uploaded.csv")
-                    raw_uploaded_df.to_csv(temp_input, index=False)
-                    
+                    raw_uploaded_df.iloc[:batch_limit].to_csv(temp_input, index=False)
+
                     headers = load_real_headers()
                     clean_uploaded = load_and_clean(temp_input)
-                    
+
                     out_rows = []
                     prog = st.progress(0.0)
+                    total_rows = len(clean_uploaded)
                     for i, r in enumerate(clean_uploaded):
                         out_row = build_output_row(r, headers)
                         out_rows.append(out_row)
-                        prog.progress((i + 1) / len(clean_uploaded))
-                    
+                        if i % 10 == 0 or i == total_rows - 1:
+                            prog.progress((i + 1) / total_rows)
+
                     out_df = pd.DataFrame(out_rows)
                     st.success(f"✅ Successfully enriched {len(out_df)} rows into the official 252-column schema!")
-                    st.dataframe(out_df.head(), use_container_width=True)
-                    
+                    st.dataframe(out_df.head(10), width="stretch")
+
                     csv_out = out_df.to_csv(index=False).encode("utf-8")
                     st.download_button(
                         "📥 Download 252-Column Delivery CSV",
@@ -225,25 +256,24 @@ with tab_batch:
 # ---------------------------------------------------------
 with tab_analytics:
     st.subheader("📊 Catalog Data Quality & Completeness Scorecard")
-    
+
     col_chart1, col_chart2 = st.columns(2)
-    
+
     with col_chart1:
         st.markdown("#### 🏷️ Taxonomy Class Distribution")
         class_counts = {}
-        for r in all_rows:
-            c = classify(r)
+        for r, c in zip(all_rows, all_classifications):
             cat = c.fine if c.found else "Unclassified / Pending Review"
             class_counts[cat] = class_counts.get(cat, 0) + 1
-        
+
         df_class = pd.DataFrame(list(class_counts.items()), columns=["Category", "SKU Count"]).sort_values(by="SKU Count", ascending=False)
         st.bar_chart(df_class.set_index("Category"), color="#2563EB")
-        
+
     with col_chart2:
         st.markdown("#### ⚡ Attribute Fill Rate Analysis")
         attr_counts = {"Wattage": 0, "Color Temp": 0, "Pack Qty": 0, "Base Type": 0, "Lumens": 0, "Rated Life": 0, "Dimmable": 0}
-        for r in all_rows:
-            e = enrich(r)
+        all_enriched = get_all_enriched(all_rows)
+        for e in all_enriched:
             for a in e.attributes:
                 if a.state == "FOUND":
                     if "Watt" in a.label: attr_counts["Wattage"] += 1
@@ -259,17 +289,17 @@ with tab_analytics:
             for k, v in attr_counts.items()
         ]).sort_values(by="Fill Rate (%)", ascending=False)
         st.bar_chart(df_attrs.set_index("Attribute"), color="#0D9488")
-    
+
     st.markdown("#### 🏢 Manufacturer Portfolio Breakdown")
     manuf_counts = {}
     for r in all_rows:
         manuf_counts[r.manufacturer_name] = manuf_counts.get(r.manufacturer_name, 0) + 1
-    
+
     df_manuf = pd.DataFrame([
         {"Manufacturer": k, "Total SKUs": v, "Share (%)": f"{100*v/len(all_rows):.1f}%"}
         for k, v in sorted(manuf_counts.items(), key=lambda x: x[1], reverse=True)
     ])
-    st.dataframe(df_manuf, use_container_width=True, hide_index=True)
+    st.dataframe(df_manuf, width="stretch", hide_index=True)
 
 
 # ---------------------------------------------------------
@@ -278,33 +308,33 @@ with tab_analytics:
 with tab_hitl:
     st.subheader("✍️ Human-in-the-Loop (HITL) Review & Certification")
     st.caption("Review low/medium confidence fields, edit values inline, and export certified records.")
-    
+
     table_records = []
-    for r in all_rows:
-        cl = classify(r)
-        en = enrich(r)
-        watt = next((a.value for a in en.attributes if a.label == "Wattage" and a.state == "FOUND"), "")
-        cct = next((a.value for a in en.attributes if a.label == "Color Temperature" and a.state == "FOUND"), "")
-        base = next((a.value for a in en.attributes if a.label == "Base Type" and a.state == "FOUND"), "")
-        lumens = next((a.value for a in en.attributes if a.label == "Lumens" and a.state == "FOUND"), "")
-        
+    all_enriched = get_all_enriched(all_rows)
+    for r, cl, en in zip(all_rows, all_classifications, all_enriched):
+        watt = next((a.value for a in en.attributes if a.label == "Wattage" and a.status == "VERIFIED"), "")
+        cct = next((a.value for a in en.attributes if a.label == "Color Temperature" and a.status == "VERIFIED"), "")
+        base = next((a.value for a in en.attributes if a.label == "Base Type" and a.status == "VERIFIED"), "")
+        lumens = next((a.value for a in en.attributes if a.label == "Lumens" and a.status == "VERIFIED"), "")
+
         table_records.append({
             "Mfg_Part_Num": r.mfg_part_num,
             "Manufacturer": r.manufacturer_name,
             "Description": r.part_desc,
             "Category": cl.fine if cl.found else "UNKNOWN",
+            "Source Status": en.source_status,
             "Wattage (W)": watt,
             "Color Temp (K)": cct,
             "Base Type": base,
             "Lumens (lm)": lumens,
-            "Certified": True if cl.found else False,
+            "Certified": True if (cl.found and en.source_status in ("VERIFIED", "NO_SOURCE")) else False,
         })
-    
+
     df_hitl = pd.DataFrame(table_records)
-    
+
     st.info("💡 You can edit cells directly in the table below to override or certify data.")
-    edited_df = st.data_editor(df_hitl, use_container_width=True, num_rows="dynamic", hide_index=True)
-    
+    edited_df = st.data_editor(df_hitl, width="stretch", num_rows="dynamic", hide_index=True)
+
     col_exp1, col_exp2 = st.columns([1, 4])
     with col_exp1:
         csv_data = edited_df.to_csv(index=False).encode("utf-8")
@@ -322,14 +352,14 @@ with tab_hitl:
 with tab_dedup:
     st.subheader("🔗 Master Data Entity Resolution & Deduplication")
     st.caption("Automatically clusters duplicate SKUs across distributor variations and selects the canonical master.")
-    
+
     if dup_matches:
         st.warning(f"⚠️ Found {len(dup_matches)} duplicate SKU cluster(s) needing attention:")
         for idx, d in enumerate(dup_matches, 1):
             with st.container():
                 st.markdown(f"#### Duplicate Cluster #{idx} — Match Confidence: **{d.similarity_score*100:.1f}%**")
                 st.write(f"**Reason**: {d.match_reason}")
-                
+
                 col_d1, col_d2, col_d3 = st.columns([2, 2, 1])
                 with col_d1:
                     st.info(f"**SKU A**: `{d.sku_a}`\n\n{d.desc_a}")

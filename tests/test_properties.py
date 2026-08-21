@@ -294,3 +294,23 @@ class TestDedupModule:
         r2 = CleanRow("565374", "75W LED A19 Medium 2700K 4-Pack", None, None, None, "Phillips", "5831")
         matches = find_duplicates([r1, r2])
         assert len(matches) >= 1
+
+
+# ---------------------------------------------------------------------------
+# Test 11: Retrieve module & URL handling
+# ---------------------------------------------------------------------------
+
+class TestRetrieveModule:
+    def test_unwrap_ddg_redirect_url(self):
+        from retrieve import _unwrap_ddg_url
+        raw = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.satco.com%2Fproducts%2F65-1222&rut=1"
+        assert _unwrap_ddg_url(raw) == "https://www.satco.com/products/65-1222"
+
+    def test_blocked_search_and_marketplace_domains(self):
+        from retrieve import is_allowed_source_url
+        assert not is_allowed_source_url("https://duckduckgo.com/l/?uddg=123")
+        assert not is_allowed_source_url("https://www.google.com/search?q=test")
+        assert not is_allowed_source_url("https://www.amazon.com/dp/B08XYZ")
+        assert is_allowed_source_url("https://www.satco.com/products/65-1222")
+        assert is_allowed_source_url("https://www.kichler.com/products/42200BK")
+
