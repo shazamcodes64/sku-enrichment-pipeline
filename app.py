@@ -57,7 +57,7 @@ def get_all_duplicates(_rows):
 
 @st.cache_data
 def get_all_enriched(_rows):
-    return [enrich(r) for r in _rows]
+    return [enrich(r, allow_live_search=False) for r in _rows]
 
 
 all_classifications = get_all_classifications(all_rows)
@@ -142,7 +142,8 @@ with tab_single:
 
     with c_right:
         st.markdown("### 3. Source Discovery, Identity Validation & Authority")
-        enriched = enrich(raw_row)
+        live_search_single = st.checkbox("🌐 Enable Live Web Search for this SKU", value=False, key="live_search_single_toggle")
+        enriched = enrich(raw_row, allow_live_search=live_search_single)
         if enriched.source_status == "VERIFIED" and enriched.mfr_url:
             st.success(f"🌐 **Official Source Verified** (Match Score: `{enriched.source_identity_score*100:.1f}%`):\n\n[{enriched.mfr_url}]({enriched.mfr_url})")
         elif enriched.source_status == "POSSIBLE":
@@ -229,7 +230,7 @@ with tab_batch:
                     prog = st.progress(0.0)
                     total_rows = len(clean_uploaded)
                     for i, r in enumerate(clean_uploaded):
-                        out_row = build_output_row(r, headers)
+                        out_row = build_output_row(r, headers, allow_live_search=(not fast_mode))
                         out_rows.append(out_row)
                         if i % 10 == 0 or i == total_rows - 1:
                             prog.progress((i + 1) / total_rows)

@@ -182,11 +182,11 @@ def _categorize_taxonomy_failure(row: CleanRow) -> str:
 # Output row builder
 # ---------------------------------------------------------------------------
 
-def build_output_row(row: "CleanRow", headers: list) -> dict:
+def build_output_row(row: "CleanRow", headers: list, allow_live_search: bool = False) -> dict:
     out = {h: "" for h in headers}
 
     classification = classify(row)
-    enriched = enrich(row)
+    enriched = enrich(row, allow_live_search=allow_live_search)
     descs = build_all(enriched, row.manufacturer_name)
 
     # --- Always-populated identity/description columns ---

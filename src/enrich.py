@@ -413,7 +413,7 @@ def _extract_manufacturer_only_fields(
 # Full Enrichment Orchestrator
 # ---------------------------------------------------------------------------
 
-def enrich(row: CleanRow) -> EnrichedRow:
+def enrich(row: CleanRow, allow_live_search: bool = False) -> EnrichedRow:
     """
     Run full attribute extraction for one input row with strict provenance and gating.
 
@@ -423,7 +423,7 @@ def enrich(row: CleanRow) -> EnrichedRow:
       - If source status is 'VERIFIED' (>=0.85): extract specs from source.
       - If source status is 'POSSIBLE' or 'REJECTED': do NOT auto-extract source attributes.
     """
-    cache_key = f"{row.mfg_part_num}::{row.part_desc}::{row.manufacturer_name or ''}"
+    cache_key = f"{row.mfg_part_num}::{row.part_desc}::{row.manufacturer_name or ''}::{allow_live_search}"
     if cache_key in _ENRICH_CACHE:
         return _ENRICH_CACHE[cache_key]
 
@@ -436,12 +436,12 @@ def enrich(row: CleanRow) -> EnrichedRow:
     retrieval_trace: dict = {}
     if retrieve_mod:
         try:
-            source = retrieve_mod.retrieve(row.mfg_part_num, row.manufacturer_name, row.part_desc)
+            source = retrieve_mod.retrieve(row.mfg_part_num, row.manufacturer_name, row.part_desc, allow_live_search=allow_live_search)
             if source:
                 retrieval_trace = source.get("trace", {})
         except TypeError:
             try:
-                source = retrieve_mod.retrieve(row.mfg_part_num, row.manufacturer_name)
+                source = retrieve_mod.retrieve(row.mfg_part_num, row.manufacturer_name, allow_live_search=allow_live_search)
             except TypeError:
                 source = retrieve_mod.retrieve(row.mfg_part_num)
 
