@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import time
 import urllib.request
 import urllib.error
 from typing import TYPE_CHECKING
@@ -53,6 +54,14 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 XAI_API_KEY        = os.environ.get("XAI_API_KEY")
 LLM_MODEL          = os.environ.get("LLM_MODEL", "stealth/ox-alpha")
 
+# Env-tunable call parameters. Worst-case per-SKU LLM wall-clock is bounded:
+#   (1 + LLM_RETRIES) * LLM_TIMEOUT_SECS  +  (LLM_RETRIES * _MAX_RETRY_AFTER_SLEEP)
+# After the budget is exhausted we degrade to deterministic regex extraction.
+LLM_TIMEOUT_SECS = int(os.environ.get("LLM_TIMEOUT_SECS", "20"))
+LLM_MAX_TOKENS   = int(os.environ.get("LLM_MAX_TOKENS", "700"))
+LLM_RETRIES      = int(os.environ.get("LLM_RETRIES", "1"))
+_MAX_RETRY_AFTER_SLEEP = 10   # server Retry-After values are capped at this
+
 # Determine which API to use
 if OPENROUTER_API_KEY:
     _API_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -68,16 +77,19 @@ else:
     _MODEL   = None
 
 SYSTEM_PROMPT = (
-    "Extract product specifications from the manufacturer page text below. "
-    "Return ONLY a JSON object with this exact structure: "
-    "{\n"
-    '  "lumens": {"value": <integer or null>, "evidence": <exact quote from text or null>},\n'
-    '  "rated_life_hours": {"value": <integer or null>, "evidence": <exact quote from text or null>},\n'
-    '  "dimmable": {"value": <true/false/null>, "evidence": <exact quote from text or null>}\n'
-    "}\n"
-    "CRITICAL RULES:\n"
-    "1. Never guess or extrapolate. If not explicitly in text, use null.\n"
-    "2. 'evidence' MUST be an exact verbatim substring from the source text supporting the value."
+    "Extract ALL product specifications from the manufacturer page text below. "
+    "Return ONLY a valid JSON object — no explanation, no reasoning, no markdown, "
+    "no text before or after the JSON. "
+    "Each key is an attribute name and each value is an object with "
+    "'value' (the extracted value as a string) and 'evidence' (an exact "
+    "verbatim substring from the source text that supports this value). "
+    "Example: {\"Diameter\": {\"value\": \"5 in\", \"evidence\": \"Diameter : 5\\\"\"}, "
+    "\"Pack Quantity\": {\"value\": \"25\", \"evidence\": \"Pack Quantity : 25\"}}. "
+    "RULES: "
+    "1. Only extract attributes explicitly stated in the text. Never guess. "
+    "2. Evidence MUST be an exact verbatim substring from the source text. "
+    "3. Extract ALL measurable specs: dimensions, ratings, quantities, materials, etc. "
+    "4. Output ONLY the JSON object, starting with { and ending with }."
 )
 
 # ---------------------------------------------------------------------------
@@ -269,6 +281,74 @@ def _validate_evidence_in_source(evidence: str | None, source_text: str) -> bool
     return False
 
 
+# Attribute labels that are page metadata, never product specs.
+_META_LABEL_RE = re.compile(
+    r"^(?:title|product code|item code|model number|specifications?\b|specs?\b|"
+    r"page\b|source\b|overview\b|description\b|options\b|where to buy)\b",
+    re.IGNORECASE,
+)
+
+_THINK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+
+
+def _strip_think_blocks(content: str) -> str:
+    """Remove <think>...</think> reasoning blocks some models emit even in JSON mode."""
+    return _THINK_RE.sub("", content).strip()
+
+
+def _http_post_chat(payload: dict, deadline: float) -> tuple[dict | None, str | None]:
+    """
+    POST the chat completion request with bounded retries.
+
+    `deadline` is an absolute time.monotonic() value; every attempt and every
+    backoff sleep is clamped to it, so total wall-clock can never exceed the
+    caller's budget regardless of server-side Retry-After values.
+
+    Returns (body, error):
+      body  — parsed JSON response on success (None on failure)
+      error — human-readable failure reason (None on success)
+    """
+    headers = {
+        "Authorization": f"Bearer {_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    if OPENROUTER_API_KEY:
+        headers["HTTP-Referer"] = "https://github.com/shazamcodes64/sku-enrichment-pipeline"
+        headers["X-Title"] = "SKU Enrichment Pipeline"
+
+    attempts = LLM_RETRIES + 1
+    last_error = "unknown error"
+    for attempt in range(attempts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            return None, f"LLM budget exhausted before attempt {attempt + 1}"
+        try:
+            req = urllib.request.Request(_API_URL, data=json.dumps(payload).encode(), headers=headers)
+            with urllib.request.urlopen(req, timeout=max(1, int(min(LLM_TIMEOUT_SECS, remaining)))) as resp:
+                return json.loads(resp.read()), None
+        except urllib.error.HTTPError as exc:
+            last_error = f"HTTP {exc.code}: {exc.reason}"
+            if exc.code == 429 or exc.code >= 500:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    sleep_for = float(retry_after) if retry_after else 2.0 * (attempt + 1)
+                except ValueError:
+                    sleep_for = 2.0 * (attempt + 1)
+                sleep_for = min(sleep_for, _MAX_RETRY_AFTER_SLEEP,
+                                max(0.0, deadline - time.monotonic()))
+                if attempt + 1 < attempts and sleep_for > 0.05:
+                    time.sleep(sleep_for)
+                continue
+            return None, last_error  # non-retryable client error
+        except Exception as exc:  # URLError, socket.timeout, JSONDecodeError, ...
+            last_error = f"{type(exc).__name__}: {exc}"
+            backoff = min(2.0 * (attempt + 1), _MAX_RETRY_AFTER_SLEEP,
+                          max(0.0, deadline - time.monotonic()))
+            if attempt + 1 < attempts and backoff > 0.05:
+                time.sleep(backoff)
+    return None, last_error
+
+
 # ---------------------------------------------------------------------------
 # Stage 2b: Hybrid LLM API extraction with evidence verification gate
 # ---------------------------------------------------------------------------
@@ -289,87 +369,173 @@ def _llm_extract_from_source(source_text: str, source_url: str) -> list[Attribut
     if any(b in lower_url for b in ["duckduckgo.", "google.", "bing.", "yahoo.", "yandex."]):
         return _fallback_extract_from_source(source_text, source_url)
 
-    cache_key = f"{source_url}::{hash(source_text[:1000])}"
+    # Strip our own file-header metadata (SOURCE_URL:, FETCHED:, MATCHES INPUT ROW:)
+    # so the LLM only sees manufacturer page content, not our annotations.
+    source_text_clean = re.sub(
+        r'^(?:SOURCE_URL|FETCHED|MATCHES INPUT ROW)[^\n]*\n?',
+        '', source_text, flags=re.MULTILINE
+    ).strip()
+    # Remove the separator line "---"
+    source_text_clean = re.sub(r'^-{3,}\s*$', '', source_text_clean, flags=re.MULTILINE).strip()
+
+    cache_key = f"v2::{source_url}::{hash(source_text_clean[:1000])}"
     if cache_key in _LLM_CACHE:
         return _LLM_CACHE[cache_key]
 
     try:
-        headers = {
-            "Authorization": f"Bearer {_API_KEY}",
-            "Content-Type": "application/json",
-        }
-        if OPENROUTER_API_KEY:
-            headers["HTTP-Referer"] = "https://github.com/shazamcodes64/sku-enrichment-pipeline"
-            headers["X-Title"] = "SKU Enrichment Pipeline"
+        # Milwaukee and other SPA sites embed specs in the middle of the page.
+        # Strategy: find the section with the densest product-spec signals,
+        # then send a 3000-char window around it plus the first 500 chars (title).
+        spec_signals = [
+            "Diameter", "Thickness", "Arbor", "RPM", "Amperage", "Voltage",
+            "Wattage", "Lumens", "lm", "Color Temperature", "Pack Quantity",
+            "Series", "Type :", "Material", "Size :", "Weight", "Dimensions",
+            "Options :", "Specs", "Specifications",
+        ]
+        best_pos = 0
+        best_score = -1
+        step = 200
+        for start in range(0, len(source_text_clean) - 2000, step):
+            window = source_text_clean[start:start + 2000]
+            score = sum(window.count(sig) for sig in spec_signals)
+            if score > best_score:
+                best_score = score
+                best_pos = start
 
-        payload = json.dumps({
-            "model": _MODEL,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user",   "content": source_text[:4000]},
-            ],
-            "max_tokens": 400,
-        }).encode()
-        if not _API_URL:
-            raise ValueError("API_URL is not configured")
+        # Extract 3000 chars around the densest section + first 500 chars
+        spec_window = source_text_clean[max(0, best_pos - 200): best_pos + 2800]
+        text_window = source_text_clean[:500] + "\n...\n" + spec_window
+        text_window = text_window[:4500]  # hard cap
 
-        req = urllib.request.Request(
-            _API_URL,
-            data=payload,
-            headers=headers,
-        )
+        # Hard wall-clock budget for this SKU's LLM work (all attempts + backoffs).
+        deadline = time.monotonic() + (LLM_RETRIES + 1) * LLM_TIMEOUT_SECS \
+            + LLM_RETRIES * _MAX_RETRY_AFTER_SLEEP + 2.0
 
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read())
+        def _build_payload(max_tokens: int) -> dict:
+            return {
+                "model": _MODEL,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user",   "content": text_window},
+                ],
+                "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
+            }
 
-        content = body["choices"][0]["message"]["content"].strip()
-        if content.startswith("```"):
-            content = re.sub(r"^```(?:json)?\s*", "", content)
-            content = re.sub(r"\s*```$", "", content)
+        body, err = _http_post_chat(_build_payload(LLM_MAX_TOKENS), deadline)
+        if body is None:
+            raise RuntimeError(err or "LLM call failed")
 
-        parsed = json.loads(content)
+        # Truncation guard: reasoning models can get cut off mid-JSON
+        # (finish_reason="length"). Retry ONCE with doubled max_tokens if the
+        # budget allows; otherwise the trace parser below salvages key-value
+        # pairs from the partial text.
+        content = _strip_think_blocks(str(body["choices"][0]["message"].get("content") or ""))
+        if body["choices"][0].get("finish_reason") == "length" and \
+                deadline - time.monotonic() > LLM_TIMEOUT_SECS:
+            body, err = _http_post_chat(_build_payload(LLM_MAX_TOKENS * 2), deadline)
+            if body is not None:
+                content = _strip_think_blocks(str(body["choices"][0]["message"].get("content") or ""))
+        # Handle reasoning models that output thinking text before/after JSON.
+        # First try: find a complete JSON object in the response.
+        json_match = re.search(r'\{[\s\S]*\}', content)
+        if json_match:
+            try:
+                parsed = json.loads(json_match.group(0))
+            except json.JSONDecodeError:
+                parsed = None
+        else:
+            parsed = None
+
+        # Second try: if no valid JSON found (reasoning model cut off before completing JSON),
+        # extract key-value pairs from the reasoning trace itself.
+        # Handles two formats the model uses:
+        #   "1. Diameter: 5\" (from \"Diameter : 5\"\")"
+        #   "Diameter: 5\" (from \"Diameter : 5\"\")"
+        if not parsed:
+            parsed = {}
+            # Numbered list format: "1. Attr: value (from "evidence")"
+            numbered_pattern = re.compile(
+                r'^\s*\d+\.\s+([A-Z][A-Za-z\s/]+?):\s+([^\n(]+?)(?:\s+\(from\s+["\u201c]?([^"\u201d\n)]+)["\u201d]?\))?(?:\n|$)',
+                re.MULTILINE
+            )
+            # Plain format: "Attr: value (from "evidence")"
+            plain_pattern = re.compile(
+                r'\b([A-Z][A-Za-z\s/]+?):\s*([^\n(]+?)(?:\s*\(from\s*["\u201c]([^"\u201d\n]+)["\u201d]\))?(?:\n|$)',
+                re.MULTILINE
+            )
+            for pat in [numbered_pattern, plain_pattern]:
+                for m in pat.finditer(content):
+                    attr_name = m.group(1).strip()
+                    val = m.group(2).strip().rstrip('.,')
+                    evidence = m.group(3).strip() if m.group(3) else ""
+                    # Skip meta-sentences and garbage
+                    if len(attr_name) > 40 or len(val) < 1 or len(val) > 200:
+                        continue
+                    if attr_name.lower() in ('let', 'i', 'the', 'here', 'note', 'this', 'for',
+                                              'looking', 'there', 'these', 'also', 'should',
+                                              'each', 'only', 'all', 'just', 'text'):
+                        continue
+                    if attr_name not in parsed:
+                        parsed[attr_name] = {"value": val, "evidence": evidence or val}
+            logger.debug(
+                "JSON parsing failed for %s — extracted %d attrs from reasoning trace",
+                source_url, len(parsed)
+            )
+
         attrs: list[Attribute] = []
 
-        # 1. Lumens
-        lm_obj = parsed.get("lumens")
-        if isinstance(lm_obj, dict) and lm_obj.get("value") is not None:
-            val = str(lm_obj["value"])
-            ev = lm_obj.get("evidence")
-            is_valid_ev = _validate_evidence_in_source(ev, source_text)
+        # Parse every attribute the LLM found
+        for attr_name, attr_obj in parsed.items():
+            if not isinstance(attr_obj, dict):
+                continue
+            # Skip page-metadata labels ("Title:", "Product code:", "Specifications listed on page:")
+            if _META_LABEL_RE.match(attr_name.strip()):
+                continue
+            val = attr_obj.get("value")
+            if val is None or str(val).strip() == "":
+                continue
+            val = str(val).strip()
+            ev = attr_obj.get("evidence")
+            is_valid_ev = _validate_evidence_in_source(ev, source_text_clean)
             status = "VERIFIED" if is_valid_ev else "REVIEW_REQUIRED"
-            attrs.append(make_found_attr(
-                "Lumens", val, "lm", 0.95 if is_valid_ev else 0.50, source_url,
-                evidence_text=ev, source_url=source_url, status=status, extraction_method="llm_source"
-            ))
-        else:
-            attrs.append(make_blank_attr("Lumens", "not stated in source"))
 
-        # 2. Rated Life
-        rl_obj = parsed.get("rated_life_hours")
-        if isinstance(rl_obj, dict) and rl_obj.get("value") is not None:
-            val = str(rl_obj["value"])
-            ev = rl_obj.get("evidence")
-            is_valid_ev = _validate_evidence_in_source(ev, source_text)
-            status = "VERIFIED" if is_valid_ev else "REVIEW_REQUIRED"
-            attrs.append(make_found_attr(
-                "Rated Life", val, "h", 0.95 if is_valid_ev else 0.50, source_url,
-                evidence_text=ev, source_url=source_url, status=status, extraction_method="llm_source"
-            ))
-        else:
-            attrs.append(make_blank_attr("Rated Life", "not stated in source"))
+            # Skip if exportable status is REVIEW_REQUIRED (evidence not found verbatim)
+            if not is_valid_ev:
+                continue
 
-        # 3. Dimmable
-        dm_obj = parsed.get("dimmable")
-        if isinstance(dm_obj, dict) and dm_obj.get("value") is True:
-            ev = dm_obj.get("evidence")
-            is_valid_ev = _validate_evidence_in_source(ev, source_text)
-            status = "VERIFIED" if is_valid_ev else "REVIEW_REQUIRED"
+            # Determine UOM from common patterns embedded in the value or attribute name
+            uom: str | None = None
+            val_stripped = val
+            al = attr_name.lower()
+            if al in ("lumens", "lm"):
+                uom = "lm"
+            elif al in ("rated life", "rated life hours", "life hours", "lamp life"):
+                uom = "h"
+            elif al in ("wattage", "watts", "power"):
+                uom = "W"
+            elif al in ("voltage", "volts"):
+                uom = "V"
+            elif al in ("amperage", "amps", "current"):
+                uom = "A"
+            elif al in ("rpm", "max rpm", "maximum rpm"):
+                uom = "RPM"
+            elif al in ("weight"):
+                uom = "lb" if "lb" in val.lower() else ("kg" if "kg" in val.lower() else None)
+
             attrs.append(make_found_attr(
-                "Dimmable", "Yes", None, 0.90 if is_valid_ev else 0.50, source_url,
-                evidence_text=ev, source_url=source_url, status=status, extraction_method="llm_source"
+                attr_name, val_stripped, uom, 0.95, source_url,
+                evidence_text=ev, source_url=source_url, status=status,
+                extraction_method="llm_source"
             ))
-        else:
-            attrs.append(make_blank_attr("Dimmable", "not stated in source"))
+
+        # Deterministic floor: a successful-but-incomplete LLM response must
+        # never lose specs the regex already finds reliably (e.g. "1100lm",
+        # "11000h" on terse Philips pages). Fill canonical gaps from regex.
+        llm_labels = {a.label.lower() for a in attrs if a.state == "FOUND"}
+        for fb_attr in _fallback_extract_from_source(source_text_clean, source_url):
+            if fb_attr.state == "FOUND" and fb_attr.label.lower() not in llm_labels:
+                attrs.append(fb_attr)
 
         _LLM_CACHE[cache_key] = attrs
         return attrs
@@ -384,11 +550,8 @@ def _llm_extract_from_source(source_text: str, source_url: str) -> list[Attribut
 # ---------------------------------------------------------------------------
 
 def _no_source_attrs() -> list[Attribute]:
-    return [
-        make_blank_attr("Lumens",     "no source"),
-        make_blank_attr("Rated Life", "no source"),
-        make_blank_attr("Dimmable",   "no source"),
-    ]
+    """No manufacturer source found — return empty list. Deterministic attrs from Part_Desc still apply."""
+    return []
 
 
 # ---------------------------------------------------------------------------

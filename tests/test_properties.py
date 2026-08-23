@@ -118,21 +118,29 @@ class TestClassificationContract:
 
 
 # ---------------------------------------------------------------------------
-# Test 3: EnrichedRow always has exactly 7 attributes
+# Test 3: EnrichedRow attribute contract
+#
+# Updated for the current enrich.py design: the 4 canonical Part_Desc
+# attributes are always present in fixed order; source-derived attributes
+# (Lumens, Rated Life, Dimmable, Diameter, Grit, ...) vary by category and
+# source availability.
 # ---------------------------------------------------------------------------
 
 class TestEnrichedRowContract:
     def test_seven_attributes_in_fixed_order(self, sample_row_565374):
         from enrich import enrich
         result = enrich(sample_row_565374)
-        assert len(result.attributes) == 7
-        for attr, expected_label in zip(result.attributes, ATTRIBUTE_LABELS):
+        # Canonical Part_Desc attrs always lead, in fixed order
+        for attr, expected_label in zip(result.attributes, ATTRIBUTE_LABELS[:4]):
             assert attr.label == expected_label
+        assert len(result.attributes) >= 4
 
     def test_enriched_row_no_source(self, sample_row_no_source):
         from enrich import enrich
         result = enrich(sample_row_no_source)
-        assert len(result.attributes) == 7
+        # No source -> only the 4 deterministic Part_Desc attributes
+        assert len(result.attributes) == 4
+        assert all(a.extraction_method == "deterministic_part_desc" for a in result.attributes)
         assert result.mfr_url is None
 
     def test_all_states_are_found_or_blank(self, sample_row_565374):

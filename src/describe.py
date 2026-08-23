@@ -189,11 +189,17 @@ def build_invoice_desc(enriched: EnrichedRow, manufacturer_name: str | None) -> 
             parts[0] = short_noun
             result = " ".join(parts).upper()
     else:
-        # Non-bulb product: use clean title summary
+        # Non-bulb product: use clean title summary.
+        # manufacturer_name is already the resolved brand (callers pass
+        # resolve_brand() output, not the raw Part_Manuf string), so use
+        # it directly rather than taking a positional first-word token.
         brand = (manufacturer_name or "").strip()
         parts = []
         if brand:
-            parts.append(brand.split()[0])  # Short brand token e.g. 'FREUD', 'MILW', '3M'
+            # Use first word of the resolved brand as the short invoice token
+            # e.g. "Freud" -> "FREUD", "3M" -> "3M", "Kichler" -> "KICHLER"
+            # This is now always the real brand, never "JAM" from a distributor.
+            parts.append(brand.split()[0])
         parts.append(noun)
 
         # Append key specs if found in description

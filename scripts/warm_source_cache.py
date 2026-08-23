@@ -17,13 +17,47 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from ingest import load_and_clean
-from retrieve import retrieve, CURATED_DIR, MANIFEST_PATH, is_allowed_source_url
+from retrieve import retrieve, CURATED_DIR, MANIFEST_PATH, is_allowed_source_url, has_usable_spec_content
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 logger = logging.getLogger('warm_cache')
 
 
-def warm_cache(input_path: str, limit: int | None = None, delay_sec: float = 1.0) -> None:
+def prune_stub_entries(manifest: dict) -> dict:
+    """
+    Remove manifest entries whose cached source text is a stub page
+    (title-only SPA shells, redirect notices) or whose file is missing.
+    Returns the cleaned manifest; pruned files are deleted so the warm loop
+    re-discovers proper sources for those SKUs.
+    """
+    pruned = []
+    for mpn in list(manifest.keys()):
+        entry = manifest[mpn]
+        source_file = entry.get('source_file')
+        file_path = os.path.join(CURATED_DIR, source_file) if source_file else None
+        text = None
+        if file_path and os.path.exists(file_path):
+            try:
+                with open(file_path, encoding='utf-8') as f:
+                    text = f.read()
+            except Exception as e:
+                logger.warning('Could not read %s: %s', file_path, e)
+        if not has_usable_spec_content(text):
+            if file_path and os.path.exists(file_path):
+                os.remove(file_path)
+            del manifest[mpn]
+            pruned.append(mpn)
+
+    if pruned:
+        logger.info('Pruned %d stub/empty cache entries: %s', len(pruned), ', '.join(pruned))
+        with open(MANIFEST_PATH, 'w', encoding='utf-8') as f:
+            json.dump(manifest, f, indent=2)
+    else:
+        logger.info('No stub cache entries found — nothing to prune.')
+    return manifest
+
+
+def warm_cache(input_path: str, limit: int | None = None, delay_sec: float = 1.0, prune: bool = False) -> None:
     rows = load_and_clean(input_path)
     if limit is not None:
         rows = rows[:limit]
@@ -38,6 +72,9 @@ def warm_cache(input_path: str, limit: int | None = None, delay_sec: float = 1.0
                 manifest = json.load(f)
         except Exception as e:
             logger.warning('Could not load existing manifest: %s', e)
+
+    if prune:
+        manifest = prune_stub_entries(manifest)
 
     cached_count = 0
     new_verified_count = 0
@@ -87,5 +124,7 @@ if __name__ == '__main__':
     parser.add_argument('--input', default='sample_data/input_slice.csv')
     parser.add_argument('--limit', type=int, default=None)
     parser.add_argument('--delay', type=float, default=1.0)
+    parser.add_argument('--prune', action='store_true',
+                        help='remove stub/empty cached sources before warming so they are re-discovered')
     args = parser.parse_args()
-    warm_cache(args.input, args.limit, args.delay)
+    warm_cache(args.input, args.limit, args.delay, prune=args.prune)

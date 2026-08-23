@@ -160,6 +160,142 @@
         "https://keystonetech.com/all-products/{mpn}",
         "https://keystonetech.com/?s={mpn}"
       ]
+    },
+    "maxsa innovations": {
+      "canonical_name": "Maxsa Innovations",
+      "primary_domain": "maxsainnovations.com",
+      "url_templates": [
+        "https://www.maxsainnovations.com/products/{mpn}",
+        "https://www.maxsainnovations.com/search?type=product&q={mpn}"
+      ]
+    },
+    "maxsa": {
+      "canonical_name": "Maxsa Innovations",
+      "primary_domain": "maxsainnovations.com",
+      "url_templates": [
+        "https://www.maxsainnovations.com/products/{mpn}",
+        "https://www.maxsainnovations.com/search?type=product&q={mpn}"
+      ]
+    },
+    "ge lighting": {
+      "canonical_name": "GE Lighting",
+      "primary_domain": "gelighting.com",
+      "url_templates": [
+        "https://www.gelighting.com/led-light-bulbs/{mpn}",
+        "https://www.gelighting.com/search?q={mpn}"
+      ]
+    },
+    "ge": {
+      "canonical_name": "GE Lighting",
+      "primary_domain": "gelighting.com",
+      "url_templates": [
+        "https://www.gelighting.com/led-light-bulbs/{mpn}",
+        "https://www.gelighting.com/search?q={mpn}"
+      ]
+    },
+    "sylvania": {
+      "canonical_name": "Sylvania",
+      "primary_domain": "sylvania.com",
+      "url_templates": [
+        "https://www.sylvania.com/en-us/products/Pages/{mpn}.aspx",
+        "https://www.sylvania.com/en-us/search/pages/results.aspx?k={mpn}"
+      ]
+    },
+    "leviton": {
+      "canonical_name": "Leviton",
+      "primary_domain": "leviton.com",
+      "url_templates": [
+        "https://www.leviton.com/en/products/{mpn}",
+        "https://www.leviton.com/en/search?q={mpn}"
+      ]
+    },
+    "lutron": {
+      "canonical_name": "Lutron Electronics",
+      "primary_domain": "lutron.com",
+      "url_templates": [
+        "https://www.lutron.com/en-US/Products/Pages/{mpn}.aspx",
+        "https://www.lutron.com/en-US/search/pages/results.aspx?k={mpn}"
+      ]
+    },
+    "legrand": {
+      "canonical_name": "Legrand",
+      "primary_domain": "legrand.us",
+      "url_templates": [
+        "https://www.legrand.us/products/{mpn}",
+        "https://www.legrand.us/search?q={mpn}"
+      ]
+    },
+    "eaton": {
+      "canonical_name": "Eaton",
+      "primary_domain": "eaton.com",
+      "url_templates": [
+        "https://www.eaton.com/us/en-us/catalog/product.html?partId={mpn}",
+        "https://www.eaton.com/us/en-us/search.html?q={mpn}"
+      ]
+    },
+    "hubbell": {
+      "canonical_name": "Hubbell Lighting",
+      "primary_domain": "hubbelllighting.com",
+      "url_templates": [
+        "https://www.hubbelllighting.com/products/{mpn}",
+        "https://www.hubbelllighting.com/search?q={mpn}"
+      ]
+    },
+    "tcp lighting": {
+      "canonical_name": "TCP Lighting",
+      "primary_domain": "tcpi.com",
+      "url_templates": [
+        "https://www.tcpi.com/products/{mpn}",
+        "https://www.tcpi.com/?s={mpn}"
+      ]
+    },
+    "tcp": {
+      "canonical_name": "TCP Lighting",
+      "primary_domain": "tcpi.com",
+      "url_templates": [
+        "https://www.tcpi.com/products/{mpn}",
+        "https://www.tcpi.com/?s={mpn}"
+      ]
+    },
+    "acuity brands": {
+      "canonical_name": "Acuity Brands",
+      "primary_domain": "acuitybrands.com",
+      "url_templates": [
+        "https://www.acuitybrands.com/products/detail/{mpn}",
+        "https://www.acuitybrands.com/search?q={mpn}"
+      ]
+    },
+    "nora lighting": {
+      "canonical_name": "Nora Lighting",
+      "primary_domain": "noralighting.com",
+      "url_templates": [
+        "https://noralighting.com/products/{mpn}",
+        "https://noralighting.com/?s={mpn}"
+      ]
+    },
+    "progress lighting": {
+      "canonical_name": "Progress Lighting",
+      "primary_domain": "progresslighting.com",
+      "url_templates": [
+        "https://www.progresslighting.com/products/{mpn}.html",
+        "https://www.progresslighting.com/search?q={mpn}"
+      ]
+    },
+    "westinghouse": {
+      "canonical_name": "Westinghouse Lighting",
+      "primary_domain": "westinghouselighting.com",
+      "url_templates": [
+        "https://www.westinghouselighting.com/products/{mpn}",
+        "https://www.westinghouselighting.com/search?q={mpn}"
+      ]
+    },
+    "westinghouse lighting": {
+      "canonical_name": "Westinghouse Lighting",
+      "primary_domain": "westinghouselighting.com",
+      "url_templates": [
+        "https://www.westinghouselighting.com/products/{mpn}",
+        "https://www.westinghouselighting.com/search?q={mpn}"
+      ]
     }
   }
 }

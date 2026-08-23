@@ -18,6 +18,7 @@ Includes:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import json
 import logging
@@ -31,6 +32,7 @@ from ingest import load_and_clean as load_clean_rows
 from classify import classify
 from enrich import enrich
 from describe import build_all
+from brands import resolve_brand
 
 logger = logging.getLogger(__name__)
 
@@ -61,19 +63,19 @@ def _resolve_part_manuf(row: "CleanRow") -> str:
 
 
 def _resolve_brand_name(row: "CleanRow") -> str:
-    """Resolve brand name, falling back to manufacturer_name if none provided."""
-    brand = row.e1_brand or row.unilog_brand or row.dib_brand
-    if brand:
-        return brand
-    return row.manufacturer_name or ""
+    """Resolve brand name using shared brand resolution logic in brands.py."""
+    return resolve_brand(
+        row.e1_brand, row.unilog_brand, row.dib_brand,
+        row.manufacturer_name, row.part_desc,
+    )
 
 
 def _resolve_trade_name(row: "CleanRow") -> str:
-    """Resolve trade name, following same fallback rule as brand name."""
-    brand = row.e1_brand or row.unilog_brand or row.dib_brand
-    if brand:
-        return brand
-    return row.manufacturer_name or ""
+    """Resolve trade name — same logic as brand name, same source of truth."""
+    return resolve_brand(
+        row.e1_brand, row.unilog_brand, row.dib_brand,
+        row.manufacturer_name, row.part_desc,
+    )
 
 
 def _classification_found(classification) -> bool:
@@ -187,7 +189,8 @@ def build_output_row(row: "CleanRow", headers: list, allow_live_search: bool = F
 
     classification = classify(row)
     enriched = enrich(row, allow_live_search=allow_live_search)
-    descs = build_all(enriched, row.manufacturer_name)
+    resolved_brand = _resolve_brand_name(row)
+    descs = build_all(enriched, resolved_brand)
 
     # --- Always-populated identity/description columns ---
     always = {
@@ -317,6 +320,30 @@ def run(input_path: str, output_path: str, limit: Optional[int] = None) -> dict:
     taxonomy_failures: list[dict] = []
     start_time = time.time()
 
+    # --- Phase 1 (sequential): taxonomy classification — pure CPU, no I/O ---
+    classifications = [classify(r) for r in rows]
+    for c in classifications:
+        if _classification_found(c):
+            metrics["taxonomy_classified"] += 1
+        else:
+            metrics["taxonomy_unclassified"] += 1
+
+    # --- Phase 2 (parallel): enrichment — network-bound, thread pool ---
+    # Workers bounded by PIPELINE_WORKERS to stay under free-tier API rate limits.
+    def _timed_enrich(r: "CleanRow") -> tuple["EnrichedRow", float]:
+        t0 = time.time()
+        e = enrich(r)
+        return e, round((time.time() - t0) * 1000, 1)
+
+    workers = max(1, int(os.environ.get("PIPELINE_WORKERS", "4")))
+    if workers > 1 and len(rows) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(rows))) as pool:
+            enriched_results = list(pool.map(_timed_enrich, rows))
+    else:
+        enriched_results = [_timed_enrich(r) for r in rows]
+    enriched_rows = [e for e, _ms in enriched_results]
+    enrich_ms = {id(e): ms for e, ms in enriched_results}
+
     try:
         with open(output_path, "w", newline="", encoding="utf-8") as f, \
              open(trace_path, "w", encoding="utf-8") as trace_file:
@@ -327,14 +354,10 @@ def run(input_path: str, output_path: str, limit: Optional[int] = None) -> dict:
             for row_idx, row in enumerate(rows):
                 metrics["total_processed"] += 1
                 sku_start = time.time()
-
-                # --- Classify ---
-                c = classify(row)
+                c = classifications[row_idx]
+                enriched = enriched_rows[row_idx]
                 classified = _classification_found(c)
-                if classified:
-                    metrics["taxonomy_classified"] += 1
-                else:
-                    metrics["taxonomy_unclassified"] += 1
+                if not classified:
                     reason = _categorize_taxonomy_failure(row)
                     taxonomy_failures.append({
                         "MPN": row.mfg_part_num,
@@ -343,12 +366,7 @@ def run(input_path: str, output_path: str, limit: Optional[int] = None) -> dict:
                         "failure_reason": reason,
                     })
 
-                # --- Enrich ---
-                enriched = enrich(row)
-
-                # Track retrieval metrics from trace
                 metrics["retrieval_attempted"] += 1
-
                 if enriched.source_status == "VERIFIED":
                     metrics["source_verified"] += 1
                     metrics["skus_with_verified_source"] += 1
@@ -400,14 +418,14 @@ def run(input_path: str, output_path: str, limit: Optional[int] = None) -> dict:
                     "taxonomy_failure_reason": _categorize_taxonomy_failure(row) if not classified else None,
                     "source_status": enriched.source_status,
                     "source_identity_score": enriched.source_identity_score,
-                    "mfr_url": enriched.mfr_url,
+                    "mfr_url": _resolve_mfr_url(enriched),   # use adapter — enrich.py may set source_url instead of mfr_url
                     "ref_url_count": len(enriched.ref_urls),
                     "attributes_extracted": input_attrs + verified_attrs,
                     "attributes_from_input": input_attrs,
                     "attributes_verified": verified_attrs,
                     "attributes_review_required": review_attrs,
                     "validation_warnings": warnings,
-                    "elapsed_ms": round((time.time() - sku_start) * 1000, 1),
+                    "elapsed_ms": enrich_ms.get(id(enriched), round((time.time() - sku_start) * 1000, 1)),
                 }
                 trace_file.write(json.dumps(trace_record) + "\n")
 

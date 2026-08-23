@@ -19,11 +19,21 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 import pandas as pd
 import streamlit as st
 
+# Streamlit Cloud secrets -> environment variables.
+# enrich.py reads API keys at import time, so this must run BEFORE the
+# pipeline imports below. Locally, .env is loaded by enrich.py instead.
+try:
+    for _k, _v in st.secrets.items():
+        os.environ.setdefault(_k, str(_v))
+except Exception:
+    pass  # no secrets configured — local dev relies on .env
+
 from classify import classify
 from describe import build_all
 from enrich import enrich
 from ingest import load_and_clean, CleanRow
 from dedup import find_duplicates
+from brands import resolve_brand
 from pipeline import build_output_row, load_real_headers
 
 st.set_page_config(
@@ -178,7 +188,7 @@ with tab_single:
 
     st.markdown("---")
     st.markdown("### 5. Multi-Channel Generated Descriptions")
-    descs = build_all(enriched, raw_row.manufacturer_name)
+    descs = build_all(enriched, resolve_brand(raw_row.e1_brand, raw_row.unilog_brand, raw_row.dib_brand, raw_row.manufacturer_name, raw_row.part_desc))
     d_col1, d_col2 = st.columns(2)
     with d_col1:
         st.text_area("INVOICE_DESC (Short, ≤40 chars ALL CAPS)", descs.get("INVOICE_DESC", ""), height=70)

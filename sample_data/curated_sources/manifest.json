@@ -6,5 +6,269 @@
   "586875": {
     "source_file": "046677586874_philips.txt",
     "source_url": "https://www.usa.lighting.philips.com/consumer/p/led-bulb-60w-a19-e26-x4/046677586874"
+  },
+  "49-94-0013": {
+    "source_file": "49-94-0013_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0013",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0029": {
+    "source_file": "49-94-0029_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0029",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0033": {
+    "source_file": "49-94-0033_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0033",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0001": {
+    "source_file": "49-94-0001_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0001",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0039": {
+    "source_file": "49-94-0039_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0039",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0043": {
+    "source_file": "49-94-0043_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0043",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0048": {
+    "source_file": "49-94-0048_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0048",
+    "identity_score": 0.979,
+    "authority_tier": 1
+  },
+  "49-94-0053": {
+    "source_file": "49-94-0053_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0053",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0058": {
+    "source_file": "49-94-0058_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0058",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0063": {
+    "source_file": "49-94-0063_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0063",
+    "identity_score": 0.979,
+    "authority_tier": 1
+  },
+  "49-94-0068": {
+    "source_file": "49-94-0068_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0068",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0073": {
+    "source_file": "49-94-0073_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0073",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0101": {
+    "source_file": "49-94-0101_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0101",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0107": {
+    "source_file": "49-94-0107_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0107",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0117": {
+    "source_file": "49-94-0117_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0117",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0123": {
+    "source_file": "49-94-0123_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0123",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0023": {
+    "source_file": "49-94-0023_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0023",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0121": {
+    "source_file": "49-94-0121_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0121",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0127": {
+    "source_file": "49-94-0127_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0127",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0137": {
+    "source_file": "49-94-0137_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0137",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0160": {
+    "source_file": "49-94-0160_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0160",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0223": {
+    "source_file": "49-94-0223_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0223",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0445": {
+    "source_file": "49-94-0445_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0445",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0803": {
+    "source_file": "49-94-0803_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0803",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-0903": {
+    "source_file": "49-94-0903_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0903",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0907": {
+    "source_file": "49-94-0907_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0907",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-0923": {
+    "source_file": "49-94-0923_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0923",
+    "identity_score": 1.0,
+    "authority_tier": 1
+  },
+  "49-94-1900": {
+    "source_file": "49-94-1900_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1900",
+    "identity_score": 0.994,
+    "authority_tier": 1
+  },
+  "49-94-1905": {
+    "source_file": "49-94-1905_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1905",
+    "identity_score": 0.994,
+    "authority_tier": 1
+  },
+  "49-94-1915": {
+    "source_file": "49-94-1915_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1915",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-1920": {
+    "source_file": "49-94-1920_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1920",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-1925": {
+    "source_file": "49-94-1925_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1925",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-1935": {
+    "source_file": "49-94-1935_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1935",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "49-94-1940": {
+    "source_file": "49-94-1940_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1940",
+    "identity_score": 0.997,
+    "authority_tier": 1
+  },
+  "3MABR-7100075690": {
+    "source_file": "3MABR-7100075690_source.txt",
+    "source_url": "https://www.jamindustrialsupply.com/product/3m-cubitron-ii-stikit-film-disc-775l-180-5-in-x-nh-linered-w-tab-die-500x/",
+    "identity_score": 1.0,
+    "authority_tier": 4
+  },
+  "5B-332-080": {
+    "source_file": "5B-332-080_source.txt",
+    "source_url": "https://wespacindustrial.com/product/sandpaper-187/",
+    "identity_score": 0.958,
+    "authority_tier": 4
+  },
+  "5B-332-120": {
+    "source_file": "5B-332-120_source.txt",
+    "source_url": "https://wespacindustrial.com/product/sandpaper-189/",
+    "identity_score": 0.958,
+    "authority_tier": 4
+  },
+  "49-94-0501": {
+    "source_file": "49-94-0501_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0501",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-0503": {
+    "source_file": "49-94-0503_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0503",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-0523": {
+    "source_file": "49-94-0523_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0523",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-1955": {
+    "source_file": "49-94-1955_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1955",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-1965": {
+    "source_file": "49-94-1965_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-1965",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-0513": {
+    "source_file": "49-94-0513_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0513",
+    "identity_score": 0.99,
+    "authority_tier": 1
+  },
+  "49-94-0533": {
+    "source_file": "49-94-0533_source.txt",
+    "source_url": "https://www.milwaukeetool.com/Products/49-94-0533",
+    "identity_score": 0.99,
+    "authority_tier": 1
   }
 }
